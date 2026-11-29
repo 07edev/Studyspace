@@ -1,10 +1,20 @@
-import { NativeModules, Platform } from 'react-native';
+import { NativeModules, Platform, TurboModuleRegistry } from 'react-native';
 
-// Development: derive host from Metro's scriptURL so both physical USB devices
-// (using `adb reverse tcp:8081 tcp:8081` + `adb reverse tcp:3000 tcp:3000` -> `localhost`)
-// and LAN Wi-Fi devices reach the local backend automatically, falling back to 10.0.2.2 on emulators.
+// Development: derive host from Metro's SourceCode TurboModule (`getConstants().scriptURL` on RN 0.85+)
+// so physical USB devices (`adb reverse tcp:8081` + `tcp:3000` -> `localhost`) and LAN Wi-Fi devices
+// reach the local backend automatically, falling back to 10.0.2.2 on emulators.
 function resolveDevHost(): string {
-  const scriptURL: unknown = NativeModules?.SourceCode?.scriptURL;
+  const turboSourceCode = TurboModuleRegistry?.get?.('SourceCode') as
+    | { getConstants?: () => { scriptURL?: string } }
+    | null
+    | undefined;
+  const legacySourceCode = NativeModules?.SourceCode as
+    | { scriptURL?: string; getConstants?: () => { scriptURL?: string } }
+    | undefined;
+  const scriptURL =
+    turboSourceCode?.getConstants?.()?.scriptURL ??
+    legacySourceCode?.getConstants?.()?.scriptURL ??
+    legacySourceCode?.scriptURL;
   if (typeof scriptURL === 'string') {
     const match = scriptURL.match(/^https?:\/\/([^:/]+)/i);
     if (match?.[1]) {
