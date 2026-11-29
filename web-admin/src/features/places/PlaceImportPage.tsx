@@ -29,8 +29,6 @@ import {
 } from '../../ui';
 import { DuplicateCheckModal } from './components/DuplicateCheckModal';
 import { MapPicker } from './components/MapPicker';
-import { OpenDataImportPanel } from './components/OpenDataImportPanel';
-import { SourceStatsPanel } from './components/SourceStatsPanel';
 import {
   formatCoords,
   PLACE_CATEGORY_LABEL,
@@ -41,8 +39,6 @@ import {
   PROVIDER_HEALTH_TONE,
   VN_PROVINCE_CENTERS,
 } from './placeLabels';
-
-type ImportTab = 'search' | 'open-data' | 'stats';
 
 const ALL_PROVIDERS: PlaceSearchProvider[] = [
   'OVERPASS',
@@ -55,7 +51,7 @@ const ALL_PROVIDERS: PlaceSearchProvider[] = [
 ];
 
 // ADM-08 - Da nguon API (Overpass / Photon / Nominatim / Wikidata / Geoapify / Goong / Google Places)
-// + chon nhieu nguon & xem suc khoe provider + chon tat ca & nhap hang loat + nhap du lieu mo + thong ke nguon/khu vuc
+// + chon nhieu nguon & xem suc khoe provider + chon tat ca & nhap hang loat
 export function PlaceImportPage() {
   return (
     <PermissionGate access={{ module: 'PLACES', action: 'CREATE' }} fallback={<ForbiddenPage />}>
@@ -69,7 +65,6 @@ function PlaceImportContent() {
   const toast = useToast();
   const qc = useQueryClient();
 
-  const [tab, setTab] = useState<ImportTab>('search');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<PlaceCategory | ''>('');
   const [provinceCode, setProvinceCode] = useState('');
@@ -377,125 +372,59 @@ function PlaceImportContent() {
     },
   ];
 
-  const diagnosticWarnings = healthItems.filter(
-    h => h.configured && (h.status === 'PERMISSION_DENIED' || h.status === 'OPEN' || h.status === 'RATE_LIMITED'),
-  );
-
   return (
     <div className="page">
       <Link to="/places">← Danh sách địa điểm</Link>
-      <PageHeader
-        title="Nhập địa điểm từ nguồn ngoài"
-        description="Tự động tổng hợp địa điểm thực tế tại Việt Nam từ OpenStreetMap (Overpass, Photon, Nominatim), Wikidata, Geoapify, Goong và Google Places (nếu cấu hình). Hỗ trợ chọn nhiều nguồn, nhập hàng loạt, kiểm duyệt và nhập dữ liệu mở."
-      />
+      <PageHeader title="Nhập địa điểm từ nguồn ngoài" />
 
-      <div className="toolbar" role="tablist" aria-label="Chế độ nhập địa điểm">
-        <Button
-          variant={tab === 'search' ? 'primary' : 'secondary'}
-          role="tab"
-          aria-selected={tab === 'search'}
-          onClick={() => setTab('search')}
-        >
-          Tìm & nhập từ API
-        </Button>
-        <Button
-          variant={tab === 'open-data' ? 'primary' : 'secondary'}
-          role="tab"
-          aria-selected={tab === 'open-data'}
-          onClick={() => setTab('open-data')}
-        >
-          Nhập hàng loạt dữ liệu mở
-        </Button>
-        <Button
-          variant={tab === 'stats' ? 'primary' : 'secondary'}
-          role="tab"
-          aria-selected={tab === 'stats'}
-          onClick={() => setTab('stats')}
-        >
-          Thống kê nguồn & khu vực
-        </Button>
-      </div>
-
-      {tab === 'open-data' && (
-        <OpenDataImportPanel provinces={provinces} provincesLoading={provincesQuery.isPending} />
+      {/* Trang thai hoat dong cua tung provider + chon nhieu nguon */}
+      {healthItems.length > 0 && (
+        <Card>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+            <strong style={{ fontSize: 14 }}>Nguồn dữ liệu & trạng thái hoạt động</strong>
+            <Button variant="ghost" small onClick={() => void healthQuery.refetch()}>
+              Kiểm tra lại trạng thái
+            </Button>
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            {ALL_PROVIDERS.filter(code => {
+              const info = healthItems.find(h => h.provider === code);
+              return !info || info.configured;
+            }).map(code => {
+              const info = healthItems.find(h => h.provider === code);
+              const status = info?.status ?? 'HEALTHY';
+              const checked = selectedProviders.includes(code);
+              return (
+                <div
+                  key={code}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 8px',
+                    border: '1px solid var(--border, #e2e8f0)',
+                    borderRadius: 8,
+                  }}
+                  title={info?.diagnosticHint || info?.lastError || info?.licenseNotice}
+                >
+                  <Checkbox
+                    label={PROVIDER_ENGINE_LABEL[code]}
+                    checked={checked}
+                    onChange={() => toggleProvider(code)}
+                  />
+                  <Badge tone={PROVIDER_HEALTH_TONE[status]}>
+                    {PROVIDER_HEALTH_LABEL[status]}
+                    {info?.lastLatencyMs ? ` · ${info.lastLatencyMs}ms` : ''}
+                  </Badge>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
       )}
 
-      {tab === 'stats' && <SourceStatsPanel />}
-
-      {tab === 'search' && (
-        <>
-          {/* Trang thai hoat dong cua tung provider + chon nhieu nguon */}
-          {healthItems.length > 0 && (
-            <Card>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                <strong style={{ fontSize: 14 }}>
-                  Nguồn dữ liệu & trạng thái hoạt động{' '}
-                  <span className="muted" style={{ fontWeight: 400 }}>
-                    ({selectedProviders.length === 0 ? 'Đang dùng tất cả nguồn khả dụng' : `Đang lọc ${selectedProviders.length} nguồn`})
-                  </span>
-                </strong>
-                <Button variant="ghost" small onClick={() => void healthQuery.refetch()}>
-                  Kiểm tra lại trạng thái
-                </Button>
-              </div>
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                {ALL_PROVIDERS.filter(code => {
-                  const info = healthItems.find(h => h.provider === code);
-                  return !info || info.configured;
-                }).map(code => {
-                  const info = healthItems.find(h => h.provider === code);
-                  const status = info?.status ?? 'HEALTHY';
-                  const checked = selectedProviders.includes(code);
-                  return (
-                    <div
-                      key={code}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '4px 8px',
-                        border: '1px solid var(--border, #e2e8f0)',
-                        borderRadius: 8,
-                      }}
-                      title={info?.diagnosticHint || info?.lastError || info?.licenseNotice}
-                    >
-                      <Checkbox
-                        label={PROVIDER_ENGINE_LABEL[code]}
-                        checked={checked}
-                        onChange={() => toggleProvider(code)}
-                      />
-                      <Badge tone={PROVIDER_HEALTH_TONE[status]}>
-                        {PROVIDER_HEALTH_LABEL[status]}
-                        {info?.lastLatencyMs ? ` · ${info.lastLatencyMs}ms` : ''}
-                      </Badge>
-                    </div>
-                  );
-                })}
-              </div>
-              {healthItems.some(h => !h.configured) && (
-                <div style={{ marginTop: 6, fontSize: 12 }} className="muted">
-                  Nguồn tùy chọn chưa cấu hình API key (tự động bỏ qua):{' '}
-                  {healthItems
-                    .filter(h => !h.configured)
-                    .map(h => h.label)
-                    .join(', ')}
-                  {' '}— bổ sung key vào <code>backend/.env</code> để kích hoạt lại.
-                </div>
-              )}
-              {diagnosticWarnings.length > 0 && (
-                <div style={{ marginTop: 8, fontSize: 12 }} className="muted">
-                  {diagnosticWarnings.map(w => (
-                    <div key={w.provider}>
-                      <strong>{w.label}:</strong> {w.lastError} {w.diagnosticHint ? `— ${w.diagnosticHint}` : ''}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </Card>
-          )}
-
-          {/* Bo loc truc tiep */}
-          <Card>
+      {/* Bo loc truc tiep */}
+      <Card>
             <div className="form" role="search">
               <div className="form-grid">
                 <TextField
@@ -609,8 +538,6 @@ function PlaceImportContent() {
                 : 'Hệ thống đang tải dữ liệu từ nguồn ngoài; bạn có thể thử lại hoặc chọn bộ lọc cụ thể.'
             }
           />
-        </>
-      )}
 
       {/* Modal xem truoc & nhap hang loat */}
       {batchModalOpen && (

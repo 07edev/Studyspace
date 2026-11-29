@@ -400,11 +400,8 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     await waitFor(() => expect(batchPayloads).toHaveLength(1));
     expect(await within(dialog).findByText(/Tạo mới: 1/)).toBeInTheDocument();
     await user.click(within(dialog).getAllByRole('button', { name: 'Đóng' })[0]);
-
-    // Switch to Source & Region Stats tab
-    await user.click(screen.getByRole('tab', { name: 'Thống kê nguồn & khu vực' }));
-    expect(await screen.findByText(/Phân bố theo nguồn dữ liệu/i)).toBeInTheDocument();
-    expect(screen.getByText('Overture Maps')).toBeInTheDocument();
-    expect(screen.getByText('Thành phố Hà Nội')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Nhập hàng loạt dữ liệu mở' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Thống kê nguồn & khu vực' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Đang dùng tất cả nguồn khả dụng/i)).not.toBeInTheDocument();
   });
 });
