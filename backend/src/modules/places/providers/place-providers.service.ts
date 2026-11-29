@@ -114,6 +114,9 @@ const resolveAreaSuffix = (query: PlaceCandidatesSearchQueryDto): string =>
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
+const IS_IN_VIETNAM_BOUNDS = (lat: number, lng: number): boolean =>
+  lat >= 8.0 && lat <= 23.5 && lng >= 102.0 && lng <= 110.0;
+
 const haversineMeters = (
   a: { lat: number; lng: number },
   b: { lat: number; lng: number },
@@ -350,7 +353,7 @@ export class PlaceProvidersService {
     const api = this.config.placeProviders?.wikidataApiUrl ?? 'https://www.wikidata.org/w/api.php';
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
     const areaSuffix = resolveAreaSuffix(query);
-    const searchTerm = areaSuffix ? `${term} ${areaSuffix}` : term;
+    const searchTerm = areaSuffix ? `${term} ${areaSuffix}` : `${term} Việt Nam`;
     const searchParams = new URLSearchParams({
       action: 'wbsearchentities',
       search: searchTerm,
@@ -388,7 +391,11 @@ export class PlaceProvidersService {
     for (const hit of hits) {
       const entity = entitiesRes.entities?.[hit.id];
       const coord = entity?.claims?.P625?.[0]?.mainsnak?.datavalue?.value;
-      if (typeof coord?.latitude !== 'number' || typeof coord?.longitude !== 'number') {
+      if (
+        typeof coord?.latitude !== 'number' ||
+        typeof coord?.longitude !== 'number' ||
+        !IS_IN_VIETNAM_BOUNDS(coord.latitude, coord.longitude)
+      ) {
         continue;
       }
       results.push({
