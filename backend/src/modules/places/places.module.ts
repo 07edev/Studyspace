@@ -4,6 +4,7 @@ import { TaxonomyModule } from '../taxonomy/taxonomy.module';
 import { AdminPlaceProvidersController } from './admin-place-providers.controller';
 import { AdminPlacesController } from './admin-places.controller';
 import { AdminPlacesService } from './admin-places.service';
+import { OpenDataImporterService } from './import/open-data-importer.service';
 import { PlaceAttributesController } from './place-attributes.controller';
 import { PlaceAttributesService } from './place-attributes.service';
 import { PlacesPublicController } from './places-public.controller';
@@ -14,6 +15,7 @@ import { NotConnectedPlaceFileRef, PlaceFileRef } from './ports/place-file.port'
 import { CandidateTokenService } from './providers/candidate-token.service';
 import { DuplicateCheckService } from './providers/duplicate-check.service';
 import { PlaceProvidersService } from './providers/place-providers.service';
+import { ImportJobEntity, ImportJobSchema } from './schemas/import-job.schema';
 import {
   PlaceAttributeDefinitionEntity,
   PlaceAttributeDefinitionSchema,
@@ -28,6 +30,7 @@ import { PlaceEntity, PlaceSchema } from './schemas/place.schema';
       { name: PlaceEntity.name, schema: PlaceSchema },
       { name: PlaceAttributeDefinitionEntity.name, schema: PlaceAttributeDefinitionSchema },
       { name: PlaceHistoryEntity.name, schema: PlaceHistorySchema },
+      { name: ImportJobEntity.name, schema: ImportJobSchema },
     ]),
   ],
   controllers: [
@@ -42,6 +45,7 @@ import { PlaceEntity, PlaceSchema } from './schemas/place.schema';
     CandidateTokenService,
     DuplicateCheckService,
     PlaceProvidersService,
+    OpenDataImporterService,
     AdminPlacesService,
     PlacesStatsContributor,
     FavoriteLookupRegistry,
@@ -53,6 +57,7 @@ import { PlaceEntity, PlaceSchema } from './schemas/place.schema';
     CandidateTokenService,
     DuplicateCheckService,
     PlaceProvidersService,
+    OpenDataImporterService,
     AdminPlacesService,
     PlacesStatsContributor,
     FavoriteLookupRegistry,

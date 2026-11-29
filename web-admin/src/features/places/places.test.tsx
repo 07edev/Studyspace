@@ -69,6 +69,65 @@ const baseTaxonomyMocks = () => ({
       wardCode: '00004',
       wardName: 'Phường Ba Đình',
     }),
+  'GET /admin/place-providers/health': () =>
+    ok([
+      {
+        provider: 'OVERPASS',
+        label: 'OpenStreetMap Overpass',
+        configured: true,
+        cacheable: true,
+        bulkImportAllowed: true,
+        status: 'HEALTHY',
+        successCount: 5,
+        failureCount: 0,
+        consecutiveFailures: 0,
+        lastLatencyMs: 620,
+        licenseNotice: '© OpenStreetMap contributors (ODbL 1.0)',
+      },
+      {
+        provider: 'PHOTON',
+        label: 'Photon (Komoot OSM)',
+        configured: true,
+        cacheable: true,
+        bulkImportAllowed: true,
+        status: 'HEALTHY',
+        successCount: 3,
+        failureCount: 0,
+        consecutiveFailures: 0,
+        lastLatencyMs: 410,
+        licenseNotice: '© OpenStreetMap contributors via Photon (ODbL 1.0)',
+      },
+      {
+        provider: 'GOOGLE_PLACES',
+        label: 'Google Places (New)',
+        configured: true,
+        cacheable: false,
+        bulkImportAllowed: false,
+        status: 'PERMISSION_DENIED',
+        successCount: 0,
+        failureCount: 1,
+        consecutiveFailures: 1,
+        lastStatus: 403,
+        lastError: 'Google Places API (New) từ chối (403 PERMISSION_DENIED).',
+        diagnosticHint: 'Bật Places API (New) và Billing.',
+        licenseNotice: 'Google Places API',
+      },
+    ]),
+  'GET /admin/places/analytics/sources': () =>
+    ok({
+      total: 42,
+      byOrigin: [
+        { origin: 'OSM', count: 30 },
+        { origin: 'OVERTURE', count: 12 },
+      ],
+      byProvince: [
+        { provinceCode: '01', provinceName: 'Thành phố Hà Nội', count: 25 },
+        { provinceCode: '79', provinceName: 'Thành phố Hồ Chí Minh', count: 17 },
+      ],
+      byCategory: [{ category: 'CAFE', count: 42 }],
+      byStatus: [{ status: 'PUBLISHED', count: 42 }],
+    }),
+  'GET /admin/place-imports/jobs': () => ok(page([])),
 });
 
 describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
@@ -152,10 +211,10 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     renderApp('/places/import');
     const user = userEvent.setup();
 
-    // Auto-loads candidates from all sources immediately without checkboxes or submit button
+    // Auto-loads candidates from all sources immediately and shows provider health strip
     expect(await screen.findByText('Thư viện Trung Tâm')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Tìm ứng viên' })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/OpenStreetMap/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Nguồn dữ liệu & trạng thái hoạt động/i)).toBeInTheDocument();
     expect(searchUrls[0]).not.toContain('providers=');
 
     // Filter live by category + province + ward WITHOUT any submit button
@@ -288,8 +347,64 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     const streetInput = screen.getByLabelText(/Số nhà, tên đường/i);
     await user.clear(streetInput);
     await user.type(streetInput, '12 Kim Mã');
-    await user.click(screen.getByRole('button', { name: 'Tìm tọa độ từ địa chỉ' }));
+    await user.click(await screen.findByRole('button', { name: 'Tìm tọa độ từ địa chỉ' }));
     expect(await screen.findByDisplayValue('21.0338')).toBeInTheDocument();
     expect(screen.getByDisplayValue('105.8142')).toBeInTheDocument();
+  });
+
+  it('supports select-all batch import modal, provider health, and source analytics tab on ADM-08', async () => {
+    const candidate: PlaceCandidate = {
+      candidateToken: 'tok-batch-1',
+      provider: 'OSM',
+      sourceEngine: 'OVERPASS',
+      providerPlaceId: 'node/555',
+      name: 'Tranquil Books & Coffee',
+      addressText: '5 Nguyễn Quang Bích, Hoàn Kiếm, Hà Nội',
+      location: { lat: 21.0305, lng: 105.8453 },
+      category: 'CAFE',
+      subcategory: 'Cà phê sách',
+      bulkImportAllowed: true,
+      expiresAt: '2026-12-01T00:00:00.000Z',
+      licenseNotice: '© OpenStreetMap contributors (ODbL 1.0)',
+    };
+    const batchPayloads: unknown[] = [];
+    mockApi({
+      ...signedIn(superAdmin()),
+      ...baseTaxonomyMocks(),
+      'GET /admin/place-candidates/search': () => ok(page([candidate])),
+      'POST /admin/place-candidates/batch-import': (_url, init) => {
+        batchPayloads.push(body(init));
+        return ok({
+          jobId: 'job-1',
+          total: 1,
+          created: 1,
+          updated: 0,
+          duplicates: 0,
+          failed: 0,
+          results: [{ name: candidate.name, provider: 'OSM', status: 'CREATED', placeId: 'p-new-1' }],
+        });
+      },
+    });
+
+    renderApp('/places/import');
+    const user = userEvent.setup();
+    expect(await screen.findByText('Tranquil Books & Coffee')).toBeInTheDocument();
+    expect(screen.getByText('Cà phê sách')).toBeInTheDocument();
+
+    // Select all on page -> open batch preview -> confirm batch import
+    await user.click(screen.getByLabelText('Chọn tất cả ứng viên trên trang'));
+    await user.click(screen.getByRole('button', { name: /Xem trước & nhập hàng loạt \(1\)/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /Xác nhận nhập \(1\)/i }));
+
+    await waitFor(() => expect(batchPayloads).toHaveLength(1));
+    expect(await within(dialog).findByText(/Tạo mới: 1/)).toBeInTheDocument();
+    await user.click(within(dialog).getAllByRole('button', { name: 'Đóng' })[0]);
+
+    // Switch to Source & Region Stats tab
+    await user.click(screen.getByRole('tab', { name: 'Thống kê nguồn & khu vực' }));
+    expect(await screen.findByText(/Phân bố theo nguồn dữ liệu/i)).toBeInTheDocument();
+    expect(screen.getByText('Overture Maps')).toBeInTheDocument();
+    expect(screen.getByText('Thành phố Hà Nội')).toBeInTheDocument();
   });
 });

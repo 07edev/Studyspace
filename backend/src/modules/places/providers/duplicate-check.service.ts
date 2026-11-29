@@ -3,9 +3,9 @@ import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, type Model, type QueryFilter, Types } from 'mongoose';
 import { normalizeSearchText } from '../../../common/utils/text-normalize';
 import type { DuplicateCheckDto } from '../dto/place-providers.dto';
-import { PlaceStatus } from '../place.enums';
+import { PlaceOrigin, PlaceStatus } from '../place.enums';
 import { PlaceEntity } from '../schemas/place.schema';
-import { haversineMeters } from '../utils/opening-hours.util';
+import { computeNameSimilarity, evaluateDuplicatePair } from './place-normalizer';
 
 export type DuplicateMatchDto = {
   placeId: string;
@@ -15,85 +15,121 @@ export type DuplicateMatchDto = {
   status: string;
   distanceMeters: number;
   similarityScore: number;
+  reason?: 'EXTERNAL_ID' | 'COORDS_AND_NAME' | 'DIFFERENT_BRANCH' | 'DISTINCT';
 };
 
-/** Token-level Jaccard + substring similarity score in [0, 1]. */
-export function nameSimilarityScore(rawA: string, rawB: string): number {
-  const a = normalizeSearchText(rawA);
-  const b = normalizeSearchText(rawB);
-  if (!a || !b) return 0;
-  if (a === b) return 1;
-  if (a.includes(b) || b.includes(a)) return 0.85;
-  const setA = new Set(a.split(' ').filter(Boolean));
-  const setB = new Set(b.split(' ').filter(Boolean));
-  let intersection = 0;
-  for (const token of setA) {
-    if (setB.has(token)) intersection += 1;
-  }
-  const union = new Set([...setA, ...setB]).size;
-  return union === 0 ? 0 : Number((intersection / union).toFixed(2));
-}
+/** Re-exported helper preserving backward compatibility with existing unit tests. */
+export const nameSimilarityScore = computeNameSimilarity;
 
 @Injectable()
 export class DuplicateCheckService {
   constructor(@InjectModel(PlaceEntity.name) private readonly places: Model<PlaceEntity>) {}
 
-  async check(dto: DuplicateCheckDto): Promise<{
+  async check(
+    dto: DuplicateCheckDto & {
+      provider?: PlaceOrigin;
+      providerPlaceId?: string;
+      phone?: string;
+    },
+  ): Promise<{
     possibleDuplicates: DuplicateMatchDto[];
     requiresReview: boolean;
   }> {
     const normalized = normalizeSearchText(dto.name);
     const deltaDeg = 0.005; // ~550m box around target coordinates
+    const orClauses: QueryFilter<PlaceEntity>[] = [
+      {
+        location: {
+          $geoWithin: {
+            $box: [
+              [dto.location.lng - deltaDeg, dto.location.lat - deltaDeg],
+              [dto.location.lng + deltaDeg, dto.location.lat + deltaDeg],
+            ],
+          },
+        },
+      },
+    ];
+    if (normalized) {
+      orClauses.push({ nameNormalized: normalized });
+    }
+    if (dto.provider && dto.providerPlaceId) {
+      orClauses.push({
+        sources: {
+          $elemMatch: {
+            provider: dto.provider,
+            providerPlaceId: dto.providerPlaceId,
+          },
+        },
+      });
+    }
+
     const filter: QueryFilter<PlaceEntity> = {
       status: { $ne: PlaceStatus.DELETED },
       ...(dto.excludePlaceId && isValidObjectId(dto.excludePlaceId)
         ? { _id: { $ne: new Types.ObjectId(dto.excludePlaceId) } }
         : {}),
-      $or: [
-        {
-          location: {
-            $geoWithin: {
-              $box: [
-                [dto.location.lng - deltaDeg, dto.location.lat - deltaDeg],
-                [dto.location.lng + deltaDeg, dto.location.lat + deltaDeg],
-              ],
-            },
-          },
-        },
-        ...(normalized ? [{ nameNormalized: normalized }] : []),
-      ],
+      $or: orClauses,
     };
 
-    const candidates = await this.places.find(filter).limit(50).lean();
+    const candidates = await this.places.find(filter).limit(60).lean();
     const matches: DuplicateMatchDto[] = [];
+    const incomingAddr = dto.address?.displayText ?? dto.address?.line1;
+
     for (const doc of candidates) {
-      const distanceMeters = haversineMeters(
-        dto.location.lat,
-        dto.location.lng,
-        doc.location.coordinates[1],
-        doc.location.coordinates[0],
+      const evaluation = evaluateDuplicatePair(
+        {
+          provider: dto.provider,
+          providerPlaceId: dto.providerPlaceId,
+          name: dto.name,
+          addressText: incomingAddr,
+          location: dto.location,
+          phone: dto.phone,
+        },
+        {
+          sources: doc.sources,
+          name: doc.name,
+          addressText: doc.address?.displayText ?? doc.address?.line1,
+          location: {
+            lat: doc.location.coordinates[1],
+            lng: doc.location.coordinates[0],
+          },
+          phone: doc.phone,
+        },
       );
-      const similarityScore = nameSimilarityScore(dto.name, doc.name);
-      const isClose = distanceMeters <= 250;
-      const isVerySimilar = similarityScore >= 0.65 && distanceMeters <= 1000;
-      const isSameSpot = distanceMeters <= 60;
-      if (isSameSpot || (isClose && similarityScore >= 0.3) || isVerySimilar) {
+
+      // Include exact matches & close candidates for human inspection, while skipping clearly distinct distant branches
+      const showAsPossible =
+        evaluation.same ||
+        (evaluation.reason !== 'DIFFERENT_BRANCH' &&
+          ((evaluation.distanceMeters <= 150 && evaluation.similarityScore >= 0.45) ||
+            (evaluation.distanceMeters <= 40 && evaluation.similarityScore >= 0.3)));
+
+      if (showAsPossible) {
         matches.push({
           placeId: String(doc._id),
           name: doc.name,
           addressText: doc.address?.displayText ?? doc.address?.line1,
           category: doc.category,
           status: doc.status,
-          distanceMeters,
-          similarityScore,
+          distanceMeters: evaluation.distanceMeters,
+          similarityScore: evaluation.similarityScore,
+          reason: evaluation.reason,
         });
       }
     }
 
-    matches.sort((a, b) => b.similarityScore - a.similarityScore || a.distanceMeters - b.distanceMeters);
+    matches.sort(
+      (a, b) =>
+        Number(b.reason === 'EXTERNAL_ID') - Number(a.reason === 'EXTERNAL_ID') ||
+        b.similarityScore - a.similarityScore ||
+        a.distanceMeters - b.distanceMeters,
+    );
     const possibleDuplicates = matches.slice(0, 10);
     const requiresReview = possibleDuplicates.some(
-      m => (m.distanceMeters <= 120 && m.similarityScore >= 0.5) || m.distanceMeters <= 40,
+      m =>
+        m.reason === 'EXTERNAL_ID' ||
+        m.reason === 'COORDS_AND_NAME' ||
+        (m.distanceMeters <= 75 && m.similarityScore >= 0.65),
     );
     return { possibleDuplicates, requiresReview };
   }

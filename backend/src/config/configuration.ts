@@ -9,12 +9,18 @@ export type SmtpConfig = {
 
 export type PlaceProvidersConfig = {
   osmOverpassUrl: string;
+  osmOverpassMirrors?: string[];
   osmNominatimUrl: string;
+  photonApiUrl?: string;
   osmUserAgent: string;
   wikidataApiUrl: string;
   googlePlacesApiKey?: string;
+  geoapifyApiKey?: string;
+  goongApiKey?: string;
   candidateTokenTtlSeconds: number;
   providerTimeoutMs: number;
+  providerMaxConcurrency?: number;
+  providerCacheTtlMs?: number;
 };
 
 export type AppConfig = {
@@ -93,12 +99,26 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     corsOrigins: list(env.CORS_ORIGINS),
     placeProviders: {
       osmOverpassUrl: env.OSM_OVERPASS_URL || 'https://overpass-api.de/api/interpreter',
+      osmOverpassMirrors: (() => {
+        const custom = list(env.OSM_OVERPASS_MIRRORS);
+        if (custom.length > 0) return custom;
+        return [
+          'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+          'https://overpass.private.coffee/api/interpreter',
+          'https://overpass.kumi.systems/api/interpreter',
+        ];
+      })(),
       osmNominatimUrl: env.OSM_NOMINATIM_URL || 'https://nominatim.openstreetmap.org',
+      photonApiUrl: env.PHOTON_API_URL || 'https://photon.komoot.io',
       osmUserAgent: env.OSM_USER_AGENT || 'StudySpaceG1/1.0 (+https://studyspace.local)',
       wikidataApiUrl: env.WIKIDATA_API_URL || 'https://www.wikidata.org/w/api.php',
       googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY || undefined,
+      geoapifyApiKey: env.GEOAPIFY_API_KEY || undefined,
+      goongApiKey: env.GOONG_API_KEY || undefined,
       candidateTokenTtlSeconds: int(env.PLACE_CANDIDATE_TOKEN_TTL_SECONDS, 900),
-      providerTimeoutMs: int(env.PLACE_PROVIDER_TIMEOUT_MS, 8000),
+      providerTimeoutMs: int(env.PLACE_PROVIDER_TIMEOUT_MS, 9000),
+      providerMaxConcurrency: int(env.PLACE_PROVIDER_MAX_CONCURRENCY, 4),
+      providerCacheTtlMs: int(env.PLACE_PROVIDER_CACHE_TTL_MS, 300_000),
     },
   };
 }

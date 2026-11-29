@@ -12,8 +12,21 @@ export type PlaceOrigin =
   | 'OSM'
   | 'WIKIDATA'
   | 'GOOGLE_PLACES'
+  | 'GEOAPIFY'
+  | 'GOONG'
+  | 'OVERTURE'
+  | 'FOURSQUARE_OS'
   | 'MIXED'
   | 'USER_SUGGESTION';
+export type PlaceSearchProvider =
+  | 'OVERPASS'
+  | 'PHOTON'
+  | 'OSM'
+  | 'WIKIDATA'
+  | 'GOOGLE_PLACES'
+  | 'GEOAPIFY'
+  | 'GOONG';
+export type OpenDataSource = 'OVERTURE' | 'FOURSQUARE_OS' | 'GEOFABRIK' | 'OSM_OVERPASS';
 export type PlaceStatus = 'DRAFT' | 'PUBLISHED' | 'HIDDEN' | 'DELETED';
 export type QuietLevel = 'VERY_QUIET' | 'QUIET' | 'MODERATE' | 'NOISY' | 'UNKNOWN';
 export type StudySuitability = 'SOLO' | 'GROUP' | 'BOTH' | 'UNKNOWN';
@@ -215,13 +228,131 @@ export type PlaceStatusPatch = {
 export type PlaceCandidate = {
   candidateToken: string;
   provider: PlaceOrigin;
+  sourceEngine?: PlaceSearchProvider;
   providerPlaceId?: string;
   name: string;
   addressText?: string;
   location: GeoPoint;
   category?: PlaceCategory;
+  subcategory?: string;
+  phone?: string;
+  website?: string;
+  openingHoursRaw?: string;
+  hours?: OpeningDay[];
+  amenities?: string[];
+  imageUrl?: string;
+  provinceCode?: string;
+  wardCode?: string;
+  distanceMeters?: number;
+  existingPlaceId?: string;
+  duplicateScore?: number;
+  bulkImportAllowed?: boolean;
   expiresAt: string;
   licenseNotice?: string;
+};
+
+export type ProviderHealthStatus =
+  | 'HEALTHY'
+  | 'DEGRADED'
+  | 'OPEN'
+  | 'PERMISSION_DENIED'
+  | 'RATE_LIMITED'
+  | 'UNCONFIGURED';
+
+export type ProviderHealthItem = {
+  provider: PlaceSearchProvider;
+  label: string;
+  configured: boolean;
+  cacheable: boolean;
+  bulkImportAllowed: boolean;
+  status: ProviderHealthStatus;
+  successCount: number;
+  failureCount: number;
+  consecutiveFailures: number;
+  lastLatencyMs?: number;
+  lastStatus?: number;
+  lastError?: string;
+  diagnosticHint?: string;
+  openUntil?: string;
+  licenseNotice: string;
+};
+
+export type BatchImportItemInput = {
+  candidateToken: string;
+  name: string;
+  category?: PlaceCategory;
+  addressText?: string;
+  provinceCode?: string;
+  wardCode?: string;
+  location: GeoPoint;
+  phone?: string;
+  website?: string;
+  hours?: OpeningDay[];
+  amenities?: string[];
+  description?: string;
+};
+
+export type BatchImportRequest = {
+  items: BatchImportItemInput[];
+  defaultStatus?: 'DRAFT' | 'PUBLISHED';
+  updateExisting?: boolean;
+};
+
+export type BatchImportItemOutcome = {
+  name: string;
+  provider?: PlaceOrigin;
+  status: 'CREATED' | 'UPDATED' | 'DUPLICATE' | 'FAILED';
+  placeId?: string;
+  message?: string;
+};
+
+export type BatchImportResult = {
+  jobId: string;
+  total: number;
+  created: number;
+  updated: number;
+  duplicates: number;
+  failed: number;
+  results: BatchImportItemOutcome[];
+};
+
+export type OpenDataImportRequest = {
+  source: OpenDataSource;
+  filePath?: string;
+  url?: string;
+  provinceCode?: string;
+  wardCode?: string;
+  category?: PlaceCategory;
+  radiusMeters?: number;
+  defaultStatus?: 'DRAFT' | 'PUBLISHED';
+  updateExisting?: boolean;
+  maxRecords?: number;
+};
+
+export type ImportJob = {
+  id: string;
+  source: OpenDataSource | 'BATCH_CANDIDATES';
+  status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+  provinceCode?: string;
+  wardCode?: string;
+  category?: PlaceCategory;
+  totalScanned: number;
+  matchedStudy: number;
+  created: number;
+  updated: number;
+  duplicatesSkipped: number;
+  failed: number;
+  errors: string[];
+  startedAt: string;
+  finishedAt?: string;
+};
+
+export type PlaceSourceStats = {
+  total: number;
+  byOrigin: { origin: PlaceOrigin; count: number }[];
+  byProvince: { provinceCode: string; provinceName?: string; count: number }[];
+  byCategory: { category: PlaceCategory; count: number }[];
+  byStatus: { status: PlaceStatus; count: number }[];
 };
 
 export type DuplicateCheck = {

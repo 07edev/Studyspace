@@ -20,6 +20,7 @@ import {
   type PlaceWithId,
 } from './place.mapper';
 import { FavoriteLookupRegistry } from './ports/favorite-lookup.port';
+import { resolveProvinceFromText } from './providers/vn-admin-aliases';
 import { PlaceAttributeDefinitionEntity } from './schemas/place-attribute-definition.schema';
 import { PlaceEntity } from './schemas/place.schema';
 import { haversineMeters, isOpenNowVn } from './utils/opening-hours.util';
@@ -224,11 +225,30 @@ export class PlacesPublicService {
     if (query.q) {
       const normalized = normalizeSearchText(query.q);
       const raw = new RegExp(escapeRegex(query.q), 'i');
+      const tokens = normalized.split(' ').filter(t => t.length >= 2);
+      const provinceHit = resolveProvinceFromText(query.q);
       filter.$or = [
         { name: raw },
-        ...(normalized ? [{ nameNormalized: new RegExp(escapeRegex(normalized), 'i') }] : []),
+        ...(normalized
+          ? [
+              { nameNormalized: new RegExp(escapeRegex(normalized), 'i') },
+              { searchText: new RegExp(escapeRegex(normalized), 'i') },
+            ]
+          : []),
+        ...(tokens.length > 1
+          ? [
+              {
+                $and: tokens.map(t => ({
+                  searchText: new RegExp(escapeRegex(t), 'i'),
+                })),
+              },
+            ]
+          : []),
         { 'address.line1': raw },
         { 'address.displayText': raw },
+        ...(provinceHit && !query.provinceCode
+          ? [{ 'address.provinceCode': provinceHit.code }]
+          : []),
       ];
     }
 
@@ -243,6 +263,7 @@ export class PlacesPublicService {
     }
 
     const coords = hasLat ? { lat: query.lat!, lng: query.lng! } : undefined;
+    const baseFilterNoGeo = { ...filter };
     if (coords && query.radiusMeters) {
       filter.location = {
         $geoWithin: {
@@ -250,6 +271,20 @@ export class PlacesPublicService {
         },
       };
     }
+
+    // Bounded progressive radius expansion when internal spatial query returns sparse results (< 5)
+    if (coords && query.radiusMeters && query.radiusMeters < 20_000) {
+      const initialCount = await this.places.countDocuments(filter);
+      if (initialCount < 5) {
+        const expanded = Math.min(query.radiusMeters * 2, 25_000);
+        filter.location = {
+          $geoWithin: {
+            $centerSphere: [[coords.lng, coords.lat], expanded / 6_378_100],
+          },
+        };
+      }
+    }
+    void baseFilterNoGeo;
 
     // When filtering openNow or sorting by DISTANCE, evaluate in-memory on bounded set for exact UTC+7 / distance.
     if (query.openNow || query.sort === 'DISTANCE') {

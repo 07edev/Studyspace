@@ -1,4 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import type { Model } from 'mongoose';
 import { ApiException } from '../../../common/api-error';
 import { pageParams, toPage } from '../../../common/utils/page';
 import { normalizeSearchText } from '../../../common/utils/text-normalize';
@@ -10,8 +12,39 @@ import type {
   PlaceCandidatesSearchQueryDto,
   ReverseGeocodeQueryDto,
 } from '../dto/place-providers.dto';
-import { PlaceCategory, PlaceOrigin } from '../place.enums';
+import { PlaceCategory, PlaceOrigin, PlaceStatus } from '../place.enums';
+import { PlaceEntity } from '../schemas/place.schema';
+import { haversineMeters } from '../utils/opening-hours.util';
 import { CandidateTokenService } from './candidate-token.service';
+import {
+  classifyStudyPlace,
+  deduplicateAndEnrichCandidates,
+  evaluateDuplicatePair,
+  extractAmenitiesFromTags,
+  normalizePlaceName,
+  normalizeVietnamPhone,
+  normalizeWebsiteUrl,
+  parseOsmOpeningHours,
+  type NormalizedExternalPlace,
+} from './place-normalizer';
+import {
+  ComplianceCache,
+  diagnoseGooglePlacesError,
+  PROVIDER_CATALOG,
+  ProviderCircuitBreaker,
+  runWithConcurrency,
+  UpstreamProviderError,
+  type PlaceSearchProviderName,
+} from './provider-resilience';
+import {
+  detectStudyIntent,
+  findLegacyAreaInQuery,
+  findProvinceByCode,
+  isInVietnamBounds,
+  nearestProvinceByCoords,
+  resolveProvinceFromText,
+  stripVnPrefix,
+} from './vn-admin-aliases';
 
 export type GeocodedLocationResult = {
   location: { lat: number; lng: number };
@@ -44,16 +77,6 @@ type NominatimAddress = {
   region?: string;
 };
 
-const stripAdminPrefix = (raw: string, prefixes: string[]): string => {
-  let norm = normalizeSearchText(raw);
-  for (const prefix of prefixes) {
-    if (norm.startsWith(`${prefix} `)) {
-      norm = norm.slice(prefix.length + 1).trim();
-    }
-  }
-  return norm;
-};
-
 const PROVINCE_PREFIXES = ['thanh pho', 'tp', 'tinh'];
 const WARD_PREFIXES = ['phuong', 'xa', 'thi tran', 'dac khu'];
 
@@ -61,7 +84,13 @@ const extractStreetLine = (addr?: NominatimAddress, displayName?: string): strin
   if (addr) {
     const joined = [addr.house_number, addr.road].filter(Boolean).join(' ').trim();
     if (joined) return joined.slice(0, 240);
-    const fallback = (addr.pedestrian || addr.residential || addr.neighbourhood || addr.amenity || '').trim();
+    const fallback = (
+      addr.pedestrian ||
+      addr.residential ||
+      addr.neighbourhood ||
+      addr.amenity ||
+      ''
+    ).trim();
     if (fallback) return fallback.slice(0, 240);
   }
   const firstPart = displayName?.split(',')[0]?.trim();
@@ -70,23 +99,11 @@ const extractStreetLine = (addr?: NominatimAddress, displayName?: string): strin
 
 export type ProviderFetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
-export type RawCandidate = {
-  provider: PlaceOrigin;
-  providerPlaceId: string;
-  name: string;
-  addressText?: string;
-  location: { lat: number; lng: number };
-  category?: PlaceCategory;
-  sourceUrl?: string;
-  licenseNotice: string;
-  storedFields: string[];
-};
-
 const CATEGORY_SEARCH_TERM: Record<PlaceCategory, string> = {
   [PlaceCategory.CAFE]: 'quán cà phê',
   [PlaceCategory.LIBRARY]: 'thư viện',
   [PlaceCategory.COWORKING]: 'coworking space',
-  [PlaceCategory.STUDY_ROOM]: 'phòng học',
+  [PlaceCategory.STUDY_ROOM]: 'không gian tự học',
   [PlaceCategory.OTHER]: 'không gian học tập',
 };
 
@@ -101,10 +118,7 @@ const DEFAULT_WIKIDATA_BUCKETS: { term: string; category: PlaceCategory }[] = [
   { term: 'coworking', category: PlaceCategory.COWORKING },
 ];
 
-const DEFAULT_GOOGLE_TERM = 'thư viện, quán cà phê học bài, coworking space';
-
-const CACHE_TTL_MS = 5 * 60_000;
-const CACHE_MAX_ENTRIES = 60;
+const DEFAULT_GOOGLE_TERM = 'quán cà phê học bài, thư viện, coworking space';
 
 const resolveBaseTerm = (query: PlaceCandidatesSearchQueryDto): string =>
   query.q?.trim() || (query.category ? CATEGORY_SEARCH_TERM[query.category] : '');
@@ -112,140 +126,540 @@ const resolveBaseTerm = (query: PlaceCandidatesSearchQueryDto): string =>
 const resolveAreaSuffix = (query: PlaceCandidatesSearchQueryDto): string =>
   [query.ward?.trim(), query.province?.trim()].filter(Boolean).join(', ');
 
-const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-
-const IS_IN_VIETNAM_BOUNDS = (lat: number, lng: number): boolean =>
-  lat >= 8.0 && lat <= 23.5 && lng >= 102.0 && lng <= 110.0;
-
-const haversineMeters = (
-  a: { lat: number; lng: number },
-  b: { lat: number; lng: number },
-): number => {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(b.lat - a.lat);
-  const dLng = toRad(b.lng - a.lng);
-  const sinLat = Math.sin(dLat / 2);
-  const sinLng = Math.sin(dLng / 2);
-  const h = sinLat * sinLat + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
-  return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
+const toBboxFromCenter = (lat: number, lng: number, radiusMeters: number): [number, number, number, number] => {
+  const dLat = radiusMeters / 111_000;
+  const dLng = radiusMeters / (111_000 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+  return [
+    Number((lat - dLat).toFixed(5)),
+    Number((lng - dLng).toFixed(5)),
+    Number((lat + dLat).toFixed(5)),
+    Number((lng + dLng).toFixed(5)),
+  ];
 };
 
-const interleaveAndDedupe = (groups: RawCandidate[][]): RawCandidate[] => {
-  const seen = new Set<string>();
-  const merged: RawCandidate[] = [];
-  const maxLen = groups.reduce((acc, g) => Math.max(acc, g.length), 0);
-  for (let i = 0; i < maxLen; i += 1) {
-    for (const group of groups) {
-      const item = group[i];
-      if (!item) continue;
-      const key = `${item.provider}:${item.providerPlaceId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(item);
-    }
-  }
-  return merged;
-};
-
-const guessCategory = (hint?: string): PlaceCategory | undefined => {
-  const lower = (hint ?? '').toLowerCase();
-  if (/library|thu vien|thư viện/.test(lower)) return PlaceCategory.LIBRARY;
-  if (/cowork/.test(lower)) return PlaceCategory.COWORKING;
-  if (/study|hoc|học/.test(lower)) return PlaceCategory.STUDY_ROOM;
-  if (/cafe|coffee|ca phe|cà phê/.test(lower)) return PlaceCategory.CAFE;
-  return undefined;
-};
-
-class UpstreamError extends Error {
-  constructor(
-    public readonly code: 'UPSTREAM_RATE_LIMITED' | 'EXTERNAL_PROVIDER_UNAVAILABLE',
-    public readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+const ALL_SEARCH_PROVIDERS: PlaceSearchProviderName[] = [
+  'OVERPASS',
+  'PHOTON',
+  'OSM',
+  'WIKIDATA',
+  'GEOAPIFY',
+  'GOONG',
+  'GOOGLE_PLACES',
+];
 
 @Injectable()
 export class PlaceProvidersService {
   private readonly logger = new Logger('PlaceProviders');
   private fetcher: ProviderFetchFn = (...args) => fetch(...args);
   private customFetcher = false;
-  private readonly providerCache = new Map<string, { expiresAt: number; items: RawCandidate[] }>();
+  private readonly breaker = new ProviderCircuitBreaker(3, 60_000);
+  private readonly cache: ComplianceCache<NormalizedExternalPlace[]>;
+  private preferredOverpassIdx = 0;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly tokens: CandidateTokenService,
     @Optional() private readonly taxonomy?: TaxonomyService,
-  ) {}
+    @Optional()
+    @InjectModel(PlaceEntity.name)
+    private readonly placesModel?: Model<PlaceEntity>,
+  ) {
+    this.cache = new ComplianceCache<NormalizedExternalPlace[]>(
+      this.config.placeProviders?.providerCacheTtlMs ?? 300_000,
+      200,
+    );
+  }
 
   setFetcher(fn: ProviderFetchFn) {
     this.fetcher = fn;
     this.customFetcher = true;
-    this.providerCache.clear();
+    this.cache.clear();
+    this.breaker.reset();
+    this.preferredOverpassIdx = 0;
   }
 
-  private getCached(key: string): RawCandidate[] | undefined {
-    const hit = this.providerCache.get(key);
-    if (!hit) return undefined;
-    if (hit.expiresAt <= Date.now()) {
-      this.providerCache.delete(key);
-      return undefined;
-    }
-    return hit.items;
-  }
-
-  private setCached(key: string, items: RawCandidate[]) {
-    if (this.providerCache.size >= CACHE_MAX_ENTRIES) {
-      const oldest = this.providerCache.keys().next().value;
-      if (oldest) this.providerCache.delete(oldest);
-    }
-    this.providerCache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, items });
-  }
-
-  private shouldThrottleLiveOsm(): boolean {
+  private shouldThrottleLive(): boolean {
     return !this.customFetcher && this.config.nodeEnv !== 'test';
   }
 
-  private async fetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
-    const timeoutMs = this.config.placeProviders?.providerTimeoutMs ?? 8000;
+  private isProviderConfigured(provider: PlaceSearchProviderName): boolean {
+    const cfg = this.config.placeProviders;
+    if (provider === 'GOOGLE_PLACES') return Boolean(cfg?.googlePlacesApiKey);
+    if (provider === 'GEOAPIFY') return Boolean(cfg?.geoapifyApiKey);
+    if (provider === 'GOONG') return Boolean(cfg?.goongApiKey);
+    return true;
+  }
+
+  private getOverpassEndpoints(): string[] {
+    const primary = this.config.placeProviders?.osmOverpassUrl ?? 'https://overpass-api.de/api/interpreter';
+    const mirrors = this.config.placeProviders?.osmOverpassMirrors ?? [];
+    const list = [primary, ...mirrors].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
+    if (this.preferredOverpassIdx > 0 && this.preferredOverpassIdx < list.length) {
+      return [
+        list[this.preferredOverpassIdx],
+        ...list.filter((_, i) => i !== this.preferredOverpassIdx),
+      ];
+    }
+    return list;
+  }
+
+  getProvidersHealth() {
+    return ALL_SEARCH_PROVIDERS.map(provider =>
+      this.breaker.getHealth(provider, this.isProviderConfigured(provider)),
+    );
+  }
+
+  private async fetchJson<T>(
+    provider: PlaceSearchProviderName,
+    url: string,
+    init: RequestInit = {},
+    timeoutOverrideMs?: number,
+  ): Promise<T> {
+    if (!this.breaker.canRequest(provider)) {
+      throw new UpstreamProviderError(
+        'EXTERNAL_PROVIDER_UNAVAILABLE',
+        503,
+        `Nguồn ${PROVIDER_CATALOG[provider].label} đang tạm ngắt (circuit open) do lỗi liên tiếp.`,
+        false,
+      );
+    }
+
+    await this.breaker.waitRateLimit(provider, this.shouldThrottleLive());
+
+    const timeoutMs = timeoutOverrideMs ?? this.config.placeProviders?.providerTimeoutMs ?? 9000;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const start = Date.now();
     try {
       const res = await this.fetcher(url, { ...init, signal: controller.signal });
+      const latency = Date.now() - start;
       if (res.status === 429) {
-        throw new UpstreamError(
+        const err = new UpstreamProviderError(
           'UPSTREAM_RATE_LIMITED',
           429,
           'Nguồn dữ liệu bên ngoài đang giới hạn tốc độ truy vấn. Vui lòng thử lại sau.',
+          true,
         );
+        this.breaker.recordFailure(provider, { status: 429, message: err.message }, latency);
+        throw err;
+      }
+      if (res.status === 401 || res.status === 403) {
+        const bodyText = await res.text().catch(() => '');
+        const diag =
+          provider === 'GOOGLE_PLACES'
+            ? diagnoseGooglePlacesError(res.status, bodyText)
+            : {
+                message: `Nguồn ${PROVIDER_CATALOG[provider].label} từ chối truy cập (${res.status}).`,
+                hint: `Kiểm tra API key và quyền truy cập của ${PROVIDER_CATALOG[provider].label} trong backend/.env.`,
+              };
+        const err = new UpstreamProviderError(
+          'PROVIDER_PERMISSION_DENIED',
+          res.status,
+          diag.message,
+          false,
+          diag.hint,
+        );
+        this.breaker.recordFailure(
+          provider,
+          { status: res.status, message: diag.message, diagnosticHint: diag.hint },
+          latency,
+        );
+        throw err;
       }
       if (!res.ok) {
-        throw new UpstreamError(
+        const retryable = res.status >= 500 || res.status === 408;
+        const err = new UpstreamProviderError(
           'EXTERNAL_PROVIDER_UNAVAILABLE',
           503,
-          `Nguồn dữ liệu bên ngoài phản hồi lỗi (${res.status}).`,
+          `Nguồn ${PROVIDER_CATALOG[provider].label} phản hồi lỗi (${res.status}).`,
+          retryable,
         );
+        this.breaker.recordFailure(provider, { status: res.status, message: err.message }, latency);
+        throw err;
       }
-      return (await res.json()) as T;
+      const data = (await res.json()) as T;
+      this.breaker.recordSuccess(provider, latency, res.status);
+      return data;
     } catch (error) {
-      if (error instanceof UpstreamError) throw error;
-      throw new UpstreamError(
-        'EXTERNAL_PROVIDER_UNAVAILABLE',
-        503,
-        'Không thể kết nối nguồn dữ liệu địa điểm bên ngoài.',
-      );
+      if (error instanceof UpstreamProviderError) throw error;
+      const latency = Date.now() - start;
+      const isAbort = (error as Error)?.name === 'AbortError';
+      const msg = isAbort
+        ? `Quá thời gian chờ phản hồi từ ${PROVIDER_CATALOG[provider].label} (${timeoutMs}ms).`
+        : `Không thể kết nối ${PROVIDER_CATALOG[provider].label}.`;
+      const err = new UpstreamProviderError('EXTERNAL_PROVIDER_UNAVAILABLE', 503, msg, true);
+      this.breaker.recordFailure(provider, { status: isAbort ? 504 : 503, message: msg }, latency);
+      throw err;
     } finally {
       clearTimeout(timer);
     }
   }
 
+  /** Resolves effective geographic center, provinceCode, and radius for a search query (supporting old/new VN names). */
+  private resolveGeoContext(query: PlaceCandidatesSearchQueryDto): {
+    lat?: number;
+    lng?: number;
+    provinceCode?: string;
+    provinceName?: string;
+    radiusMeters: number;
+    explicitRadius: boolean;
+  } {
+    const legacyInQ = findLegacyAreaInQuery(query.q);
+    const provFromCode = findProvinceByCode(query.provinceCode);
+    const provFromName = resolveProvinceFromText(query.province);
+    const provFromQ = !provFromCode && !provFromName ? resolveProvinceFromText(query.q) : undefined;
+    const province = provFromCode ?? provFromName ?? (legacyInQ ? findProvinceByCode(legacyInQ.provinceCode) : provFromQ);
+
+    const lat = query.lat ?? legacyInQ?.lat ?? province?.lat;
+    const lng = query.lng ?? legacyInQ?.lng ?? province?.lng;
+    const explicitRadius = query.radiusMeters !== undefined;
+    const radiusMeters = query.radiusMeters ?? (legacyInQ ? 4000 : province?.defaultRadiusMeters ?? 6000);
+
+    return {
+      lat,
+      lng,
+      provinceCode: province?.code,
+      provinceName: query.province ?? province?.name,
+      radiusMeters,
+      explicitRadius,
+    };
+  }
+
+  /**
+   * 1) OpenStreetMap Overpass API with multi-mirror failover, timeout, retry, and study-tag queries.
+   * Returns dozens to hundreds of real named cafes, milk-tea shops, libraries, bookstores, coworking & study rooms.
+   */
+  async searchOverpass(
+    query: PlaceCandidatesSearchQueryDto,
+    radiusOverride?: number,
+  ): Promise<NormalizedExternalPlace[]> {
+    const geo = this.resolveGeoContext(query);
+    const effectiveRadius = Math.min(radiusOverride ?? geo.radiusMeters, 25_000);
+    const cacheKey = JSON.stringify({
+      q: query.q ?? '',
+      category: query.category ?? '',
+      province: geo.provinceCode ?? '',
+      ward: query.ward ?? '',
+      lat: geo.lat ? Number(geo.lat.toFixed(3)) : '',
+      lng: geo.lng ? Number(geo.lng.toFixed(3)) : '',
+      r: effectiveRadius,
+    });
+    const cached = this.cache.get('OVERPASS', cacheKey);
+    if (cached) return cached;
+
+    if (!this.breaker.canRequest('OVERPASS')) {
+      throw new UpstreamProviderError('EXTERNAL_PROVIDER_UNAVAILABLE', 503, 'Overpass tạm ngắt.', false);
+    }
+
+    // Build bounding boxes: target area or 3 major VN student hubs when browsing nationwide
+    const bboxes: [number, number, number, number][] =
+      geo.lat !== undefined && geo.lng !== undefined
+        ? [toBboxFromCenter(geo.lat, geo.lng, Math.min(effectiveRadius, 12_000))]
+        : [
+            toBboxFromCenter(21.0285, 105.8542, 4500), // Hà Nội
+            toBboxFromCenter(10.7769, 106.7009, 4500), // TP.HCM
+            toBboxFromCenter(16.0544, 108.2022, 4500), // Đà Nẵng
+          ];
+
+    const clausesForBbox = (b: [number, number, number, number]): string => {
+      const box = `(${b[0]},${b[1]},${b[2]},${b[3]})`;
+      switch (query.category) {
+        case PlaceCategory.CAFE:
+          return `node["amenity"="cafe"]["name"]${box};way["amenity"="cafe"]["name"]${box};node["shop"~"^(coffee|tea)$"]["name"]${box};`;
+        case PlaceCategory.LIBRARY:
+          return `node["amenity"="library"]["name"]${box};way["amenity"="library"]["name"]${box};node["shop"="books"]["name"]${box};`;
+        case PlaceCategory.COWORKING:
+          return `node["office"="coworking"]["name"]${box};way["office"="coworking"]["name"]${box};node["amenity"="coworking_space"]["name"]${box};`;
+        case PlaceCategory.STUDY_ROOM:
+          return `node["amenity"~"^(study_centre|library|coworking_space)$"]["name"]${box};way["amenity"~"^(study_centre|library)$"]["name"]${box};`;
+        default:
+          return `node["amenity"~"^(cafe|library|coworking_space|study_centre)$"]["name"]${box};node["office"="coworking"]["name"]${box};node["shop"="books"]["name"]${box};`;
+      }
+    };
+
+    const overpassQl = `[out:json][timeout:8];(${bboxes.map(clausesForBbox).join('')});out center 120;`;
+    const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
+    const endpoints = this.getOverpassEndpoints();
+    const allBaseEndpoints = [
+      this.config.placeProviders?.osmOverpassUrl ?? 'https://overpass-api.de/api/interpreter',
+      ...(this.config.placeProviders?.osmOverpassMirrors ?? []),
+    ];
+
+    type OverpassResp = {
+      elements?: {
+        type: 'node' | 'way' | 'relation';
+        id: number;
+        lat?: number;
+        lon?: number;
+        center?: { lat: number; lon: number };
+        tags?: Record<string, string>;
+      }[];
+    };
+
+    let data: OverpassResp | undefined;
+    let lastErr: unknown;
+    const perMirrorTimeout = Math.min(this.config.placeProviders?.providerTimeoutMs ?? 8000, 7500);
+
+    for (let i = 0; i < endpoints.length; i += 1) {
+      const url = endpoints[i];
+      const start = Date.now();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), perMirrorTimeout);
+      try {
+        await this.breaker.waitRateLimit('OVERPASS', this.shouldThrottleLive());
+        const res = await this.fetcher(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'User-Agent': ua,
+            Accept: 'application/json',
+          },
+          body: `data=${encodeURIComponent(overpassQl)}`,
+          signal: controller.signal,
+        });
+        const latency = Date.now() - start;
+        if (res.status === 429) {
+          lastErr = new UpstreamProviderError('UPSTREAM_RATE_LIMITED', 429, 'Overpass rate-limited.', true);
+          continue;
+        }
+        if (!res.ok) {
+          lastErr = new UpstreamProviderError('EXTERNAL_PROVIDER_UNAVAILABLE', 503, `Overpass (${res.status})`, true);
+          continue;
+        }
+        data = (await res.json()) as OverpassResp;
+        this.breaker.recordSuccess('OVERPASS', latency, res.status);
+        const preferred = allBaseEndpoints.indexOf(url);
+        if (preferred >= 0) this.preferredOverpassIdx = preferred;
+        break;
+      } catch (err) {
+        lastErr = err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    if (!data) {
+      const err =
+        lastErr instanceof UpstreamProviderError
+          ? lastErr
+          : new UpstreamProviderError('EXTERNAL_PROVIDER_UNAVAILABLE', 503, 'Tất cả mirror Overpass đều quá tải hoặc hết thời gian chờ.', true);
+      this.breaker.recordFailure('OVERPASS', { status: err.status, message: err.message });
+      throw err;
+    }
+
+    const qNorm = normalizeSearchText(query.q ?? '');
+    const wardNorm = stripVnPrefix(query.ward ?? '', WARD_PREFIXES);
+    const items: NormalizedExternalPlace[] = [];
+
+    for (const el of data.elements ?? []) {
+      const lat = el.lat ?? el.center?.lat;
+      const lng = el.lon ?? el.center?.lon;
+      if (lat === undefined || lng === undefined || !isInVietnamBounds(lat, lng)) continue;
+      const tags = el.tags ?? {};
+      const name = normalizePlaceName(tags['name:vi'] || tags.name);
+      if (!name || name.length < 2) continue;
+
+      const classified = classifyStudyPlace({
+        name,
+        amenity: tags.amenity,
+        office: tags.office,
+        shop: tags.shop,
+        cuisine: tags.cuisine,
+        description: tags.description,
+        fallbackCategory: query.category,
+      });
+      if (!classified) continue;
+
+      const streetLine = [tags['addr:housenumber'], tags['addr:street']].filter(Boolean).join(' ').trim();
+      const addrParts = [
+        streetLine || tags['addr:full'],
+        tags['addr:suburb'] || tags['addr:quarter'] || tags['addr:ward'],
+        tags['addr:district'],
+        tags['addr:city'] || tags['addr:province'] || geo.provinceName,
+      ].filter(Boolean);
+      const addressText = addrParts.join(', ').slice(0, 400) || undefined;
+
+      // Filter by keyword (Vietnamese accented or accent-free) when user typed q
+      if (qNorm) {
+        const hay = normalizeSearchText(`${name} ${addressText ?? ''} ${classified.subcategory ?? ''}`);
+        const tokens = qNorm.split(' ').filter(t => t.length >= 2);
+        const intentTokens = detectStudyIntent(query.q, query.category).category === classified.category;
+        const textMatch = tokens.length === 0 || tokens.some(t => hay.includes(t));
+        if (!textMatch && !intentTokens) continue;
+      }
+
+      // If user selected a specific ward and OSM provided ward/suburb text, prefer matching ward
+      if (wardNorm && addressText) {
+        const addrNorm = normalizeSearchText(addressText);
+        if (tags['addr:suburb'] || tags['addr:ward'] || tags['addr:quarter']) {
+          if (!addrNorm.includes(wardNorm)) continue;
+        }
+      }
+
+      const province =
+        resolveProvinceFromText(tags['addr:city'] || tags['addr:province']) ??
+        findProvinceByCode(geo.provinceCode) ??
+        nearestProvinceByCoords(lat, lng);
+
+      const hours = parseOsmOpeningHours(tags.opening_hours);
+      const amenities = extractAmenitiesFromTags(tags);
+
+      items.push({
+        provider: PlaceOrigin.OSM,
+        sourceEngine: 'OVERPASS',
+        providerPlaceId: `${el.type}/${el.id}`,
+        name,
+        nameNormalized: normalizeSearchText(name),
+        category: classified.category,
+        subcategory: classified.subcategory,
+        addressLine1: (streetLine || tags['addr:full'] || undefined)?.slice(0, 240),
+        addressText,
+        provinceCode: province?.code,
+        location: { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) },
+        phone: normalizeVietnamPhone(tags.phone || tags['contact:phone']),
+        website: normalizeWebsiteUrl(tags.website || tags['contact:website']),
+        openingHoursRaw: tags.opening_hours?.slice(0, 200),
+        hours,
+        amenities,
+        description: tags.description?.slice(0, 500),
+        wikidataId: tags.wikidata && /^Q\d+$/.test(tags.wikidata) ? tags.wikidata : undefined,
+        sourceUrl: `https://www.openstreetmap.org/${el.type}/${el.id}`,
+        licenseNotice: PROVIDER_CATALOG.OVERPASS.licenseNotice,
+        storedFields: ['name', 'address', 'location', 'category', 'phone', 'website', 'hours', 'amenities'],
+        bulkImportAllowed: true,
+      });
+    }
+
+    this.cache.set('OVERPASS', cacheKey, items);
+    return items;
+  }
+
+  /**
+   * 2) Photon (Komoot OSM POI search) — fast Vietnamese name & address search with lat/lon bias & osm_tag filter.
+   */
+  async searchPhoton(query: PlaceCandidatesSearchQueryDto): Promise<NormalizedExternalPlace[]> {
+    const geo = this.resolveGeoContext(query);
+    const cacheKey = JSON.stringify({
+      q: query.q ?? '',
+      category: query.category ?? '',
+      province: geo.provinceCode ?? '',
+      ward: query.ward ?? '',
+    });
+    const cached = this.cache.get('PHOTON', cacheKey);
+    if (cached) return cached;
+
+    const base = (this.config.placeProviders?.photonApiUrl ?? 'https://photon.komoot.io').replace(/\/$/, '');
+    const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
+    const intent = detectStudyIntent(query.q, query.category);
+    const areaSuffix = resolveAreaSuffix(query);
+    const rawTerm = query.q?.trim() || intent.osmQueries[0] || 'cafe';
+    const searchQ = areaSuffix ? `${rawTerm} ${areaSuffix}` : rawTerm;
+
+    const params = new URLSearchParams({
+      q: searchQ,
+      limit: '30',
+      bbox: '102.0,8.0,110.0,23.5',
+    });
+    if (geo.lat !== undefined && geo.lng !== undefined) {
+      params.set('lat', String(geo.lat));
+      params.set('lon', String(geo.lng));
+    }
+    if (query.category === PlaceCategory.CAFE) params.append('osm_tag', 'amenity:cafe');
+    else if (query.category === PlaceCategory.LIBRARY) params.append('osm_tag', 'amenity:library');
+    else if (query.category === PlaceCategory.COWORKING) params.append('osm_tag', 'office:coworking');
+
+    type PhotonFeature = {
+      geometry?: { coordinates?: [number, number] };
+      properties?: {
+        osm_type?: string;
+        osm_id?: number;
+        osm_key?: string;
+        osm_value?: string;
+        name?: string;
+        housenumber?: string;
+        street?: string;
+        district?: string;
+        locality?: string;
+        city?: string;
+        state?: string;
+        countrycode?: string;
+      };
+    };
+
+    const res = await this.fetchJson<{ features?: PhotonFeature[] }>(
+      'PHOTON',
+      `${base}/api/?${params.toString()}`,
+      { headers: { 'User-Agent': ua, Accept: 'application/json' } },
+    );
+
+    const osmTypeMap: Record<string, string> = { N: 'node', W: 'way', R: 'relation' };
+    const items: NormalizedExternalPlace[] = [];
+
+    for (const f of res.features ?? []) {
+      const coords = f.geometry?.coordinates;
+      const p = f.properties;
+      if (!coords || coords.length < 2 || !p?.name) continue;
+      const [lng, lat] = coords;
+      if (!isInVietnamBounds(lat, lng)) continue;
+      if (p.countrycode && p.countrycode.toUpperCase() !== 'VN') continue;
+
+      const name = normalizePlaceName(p.name);
+      if (!name || name.length < 2) continue;
+
+      const classified = classifyStudyPlace({
+        name,
+        amenity: p.osm_key === 'amenity' ? p.osm_value : undefined,
+        office: p.osm_key === 'office' ? p.osm_value : undefined,
+        shop: p.osm_key === 'shop' ? p.osm_value : undefined,
+        fallbackCategory: query.category ?? (query.q ? PlaceCategory.OTHER : undefined),
+      });
+      if (!classified) continue;
+
+      const streetLine = [p.housenumber, p.street].filter(Boolean).join(' ').trim();
+      const addressText = [streetLine, p.locality || p.district, p.city || p.state, 'Việt Nam']
+        .filter(Boolean)
+        .join(', ')
+        .slice(0, 400);
+      const osmType = osmTypeMap[p.osm_type ?? ''] ?? 'node';
+      const osmId = p.osm_id ? `${osmType}/${p.osm_id}` : `photon/${lat.toFixed(5)},${lng.toFixed(5)}`;
+      const province =
+        resolveProvinceFromText(p.city || p.state) ??
+        findProvinceByCode(geo.provinceCode) ??
+        nearestProvinceByCoords(lat, lng);
+
+      items.push({
+        provider: PlaceOrigin.OSM,
+        sourceEngine: 'PHOTON',
+        providerPlaceId: osmId,
+        name,
+        nameNormalized: normalizeSearchText(name),
+        category: classified.category,
+        subcategory: classified.subcategory,
+        addressLine1: streetLine || undefined,
+        addressText: addressText || undefined,
+        provinceCode: province?.code,
+        location: { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) },
+        amenities: [],
+        sourceUrl: p.osm_id ? `https://www.openstreetmap.org/${osmType}/${p.osm_id}` : undefined,
+        licenseNotice: PROVIDER_CATALOG.PHOTON.licenseNotice,
+        storedFields: ['name', 'address', 'location', 'category'],
+        bulkImportAllowed: true,
+      });
+    }
+
+    this.cache.set('PHOTON', cacheKey, items);
+    return items;
+  }
+
+  /**
+   * 3) OpenStreetMap Nominatim — search fallback + primary geocoder/reverse-geocoder (strict 1 req/sec policy).
+   */
   private async fetchOsmSingle(
     term: string,
     query: PlaceCandidatesSearchQueryDto,
     fallbackCategory?: PlaceCategory,
-    limit = 15,
-  ): Promise<RawCandidate[]> {
+    limit = 20,
+  ): Promise<NormalizedExternalPlace[]> {
     const base = (this.config.placeProviders?.osmNominatimUrl ?? 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
     const areaSuffix = resolveAreaSuffix(query);
@@ -258,12 +672,13 @@ export class PlaceProvidersService {
       limit: String(limit),
     });
     if (query.lat !== undefined && query.lng !== undefined) {
-      const d = ((query.radiusMeters ?? 12_000) / 111_000);
+      const d = (query.radiusMeters ?? 12_000) / 111_000;
       params.set('viewbox', `${query.lng - d},${query.lat + d},${query.lng + d},${query.lat - d}`);
       if (query.radiusMeters !== undefined && !query.ward) {
         params.set('bounded', '1');
       }
     }
+
     const rows = await this.fetchJson<
       {
         osm_type?: string;
@@ -274,82 +689,98 @@ export class PlaceProvidersService {
         category?: string;
         lat: string;
         lon: string;
+        address?: NominatimAddress;
       }[]
-    >(`${base}/search?${params.toString()}`, {
+    >('OSM', `${base}/search?${params.toString()}`, {
       headers: { 'User-Agent': ua, Accept: 'application/json' },
     });
 
-    return (Array.isArray(rows) ? rows : [])
-      .filter(r => Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lon)))
-      .map(r => {
-        const osmId = `${r.osm_type ?? 'node'}/${r.osm_id ?? ''}`;
-        const name = (r.name || r.display_name?.split(',')[0] || term).slice(0, 160);
-        return {
-          provider: PlaceOrigin.OSM,
-          providerPlaceId: osmId,
-          name,
-          addressText: r.display_name?.slice(0, 400),
-          location: { lat: Number(r.lat), lng: Number(r.lon) },
-          category: query.category ?? guessCategory(`${r.type ?? ''} ${r.category ?? ''} ${name}`) ?? fallbackCategory,
-          sourceUrl: r.osm_type && r.osm_id ? `https://www.openstreetmap.org/${r.osm_type}/${r.osm_id}` : undefined,
-          licenseNotice: '© OpenStreetMap contributors (ODbL 1.0)',
-          storedFields: ['name', 'address', 'location', 'category'],
-        };
+    const items: NormalizedExternalPlace[] = [];
+    for (const r of Array.isArray(rows) ? rows : []) {
+      const lat = Number(r.lat);
+      const lng = Number(r.lon);
+      if (!isInVietnamBounds(lat, lng)) continue;
+      const name = normalizePlaceName(r.name || r.display_name?.split(',')[0] || term);
+      if (!name) continue;
+      const classified = classifyStudyPlace({
+        name,
+        amenity: r.type,
+        description: r.category,
+        fallbackCategory: query.category ?? fallbackCategory ?? PlaceCategory.OTHER,
       });
+      if (!classified) continue;
+      const osmId = `${r.osm_type ?? 'node'}/${r.osm_id ?? ''}`;
+      const province =
+        resolveProvinceFromText(r.address?.city || r.address?.state || r.address?.province) ??
+        resolveProvinceFromText(query.province) ??
+        nearestProvinceByCoords(lat, lng);
+      items.push({
+        provider: PlaceOrigin.OSM,
+        sourceEngine: 'OSM',
+        providerPlaceId: osmId,
+        name,
+        nameNormalized: normalizeSearchText(name),
+        category: classified.category,
+        subcategory: classified.subcategory,
+        addressLine1: extractStreetLine(r.address, r.display_name),
+        addressText: r.display_name?.slice(0, 400),
+        provinceCode: province?.code,
+        location: { lat, lng },
+        amenities: [],
+        sourceUrl: r.osm_type && r.osm_id ? `https://www.openstreetmap.org/${r.osm_type}/${r.osm_id}` : undefined,
+        licenseNotice: PROVIDER_CATALOG.OSM.licenseNotice,
+        storedFields: ['name', 'address', 'location', 'category'],
+        bulkImportAllowed: true,
+      });
+    }
+    return items;
   }
 
-  async searchOsm(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
-    const cacheKey = `OSM:${JSON.stringify({
+  async searchOsm(query: PlaceCandidatesSearchQueryDto): Promise<NormalizedExternalPlace[]> {
+    const cacheKey = JSON.stringify({
       q: query.q ?? '',
       category: query.category ?? '',
       province: query.province ?? '',
       ward: query.ward ?? '',
       lat: query.lat ?? '',
       lng: query.lng ?? '',
-      radiusMeters: query.radiusMeters ?? '',
-    })}`;
-    const cached = this.getCached(cacheKey);
+      r: query.radiusMeters ?? '',
+    });
+    const cached = this.cache.get('OSM', cacheKey);
     if (cached) return cached;
 
     const baseTerm = resolveBaseTerm(query);
     if (baseTerm) {
-      const items = await this.fetchOsmSingle(baseTerm, query, query.category, 15);
-      this.setCached(cacheKey, items);
+      const items = await this.fetchOsmSingle(baseTerm, query, query.category, 20);
+      this.cache.set('OSM', cacheKey, items);
       return items;
     }
 
-    // Default browse (no q & no category): load diverse Vietnamese study places politely within Nominatim rate limits.
-    const groups: RawCandidate[][] = [];
-    let lastError: UpstreamError | undefined;
-    for (let i = 0; i < DEFAULT_OSM_BUCKETS.length; i += 1) {
-      if (i > 0 && this.shouldThrottleLiveOsm()) {
-        await sleep(1050);
-      }
-      const bucket = DEFAULT_OSM_BUCKETS[i];
+    const groups: NormalizedExternalPlace[][] = [];
+    let lastError: UpstreamProviderError | undefined;
+    for (const bucket of DEFAULT_OSM_BUCKETS) {
       try {
-        const items = await this.fetchOsmSingle(bucket.term, query, bucket.category, 10);
-        groups.push(items);
+        groups.push(await this.fetchOsmSingle(bucket.term, query, bucket.category, 10));
       } catch (err) {
-        if (err instanceof UpstreamError) lastError = err;
+        if (err instanceof UpstreamProviderError) lastError = err;
         this.logger.warn(`OSM default bucket "${bucket.term}" failed: ${(err as Error)?.message}`);
       }
     }
-    const merged = interleaveAndDedupe(groups);
-    if (merged.length === 0 && lastError) {
-      throw lastError;
-    }
-    if (merged.length > 0) {
-      this.setCached(cacheKey, merged);
-    }
-    return merged;
+    const { items } = deduplicateAndEnrichCandidates(groups);
+    if (items.length === 0 && lastError) throw lastError;
+    if (items.length > 0) this.cache.set('OSM', cacheKey, items);
+    return items;
   }
 
+  /**
+   * 4) Wikidata — Vietnamese study landmarks + entity enrichment for OSM POIs carrying `wikidata` tags.
+   */
   private async fetchWikidataSingle(
     term: string,
     query: PlaceCandidatesSearchQueryDto,
     fallbackCategory?: PlaceCategory,
     limit = 8,
-  ): Promise<RawCandidate[]> {
+  ): Promise<NormalizedExternalPlace[]> {
     const api = this.config.placeProviders?.wikidataApiUrl ?? 'https://www.wikidata.org/w/api.php';
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
     const areaSuffix = resolveAreaSuffix(query);
@@ -364,7 +795,7 @@ export class PlaceProvidersService {
     });
     const searchRes = await this.fetchJson<{
       search?: { id: string; label?: string; description?: string; concepturi?: string }[];
-    }>(`${api}?${searchParams.toString()}`, { headers: { 'User-Agent': ua } });
+    }>('WIKIDATA', `${api}?${searchParams.toString()}`, { headers: { 'User-Agent': ua } });
 
     const hits = searchRes.search ?? [];
     if (hits.length === 0) return [];
@@ -382,82 +813,387 @@ export class PlaceProvidersService {
         {
           claims?: {
             P625?: { mainsnak?: { datavalue?: { value?: { latitude?: number; longitude?: number } } } }[];
+            P856?: { mainsnak?: { datavalue?: { value?: string } } }[];
+            P18?: { mainsnak?: { datavalue?: { value?: string } } }[];
           };
         }
       >;
-    }>(`${api}?${entitiesParams.toString()}`, { headers: { 'User-Agent': ua } });
+    }>('WIKIDATA', `${api}?${entitiesParams.toString()}`, { headers: { 'User-Agent': ua } });
 
-    const results: RawCandidate[] = [];
+    const results: NormalizedExternalPlace[] = [];
     for (const hit of hits) {
       const entity = entitiesRes.entities?.[hit.id];
       const coord = entity?.claims?.P625?.[0]?.mainsnak?.datavalue?.value;
       if (
         typeof coord?.latitude !== 'number' ||
         typeof coord?.longitude !== 'number' ||
-        !IS_IN_VIETNAM_BOUNDS(coord.latitude, coord.longitude)
+        !isInVietnamBounds(coord.latitude, coord.longitude)
       ) {
         continue;
       }
+      const name = normalizePlaceName(hit.label ?? hit.id);
+      const classified = classifyStudyPlace({
+        name,
+        description: hit.description,
+        fallbackCategory: query.category ?? fallbackCategory ?? PlaceCategory.LIBRARY,
+      });
+      if (!classified) continue;
+
+      const website = normalizeWebsiteUrl(entity?.claims?.P856?.[0]?.mainsnak?.datavalue?.value);
+      const rawImage = entity?.claims?.P18?.[0]?.mainsnak?.datavalue?.value;
+      const imageUrl = rawImage
+        ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(rawImage.replace(/ /g, '_'))}?width=800`
+        : undefined;
+      const province = nearestProvinceByCoords(coord.latitude, coord.longitude);
+
       results.push({
         provider: PlaceOrigin.WIKIDATA,
+        sourceEngine: 'WIKIDATA',
         providerPlaceId: hit.id,
-        name: (hit.label ?? hit.id).slice(0, 160),
+        name,
+        nameNormalized: normalizeSearchText(name),
+        category: classified.category,
+        subcategory: classified.subcategory,
         addressText: hit.description?.slice(0, 400),
+        description: hit.description?.slice(0, 400),
+        provinceCode: province?.code,
         location: { lat: coord.latitude, lng: coord.longitude },
-        category: query.category ?? guessCategory(`${hit.label ?? ''} ${hit.description ?? ''}`) ?? fallbackCategory,
+        website,
+        imageUrl,
+        amenities: [],
+        wikidataId: hit.id,
         sourceUrl: hit.concepturi ?? `https://www.wikidata.org/wiki/${hit.id}`,
-        licenseNotice: 'Wikidata (CC0 1.0 Public Domain)',
-        storedFields: ['name', 'location', 'sourceUrl'],
+        licenseNotice: PROVIDER_CATALOG.WIKIDATA.licenseNotice,
+        storedFields: ['name', 'location', 'website', 'description', 'sourceUrl'],
+        bulkImportAllowed: true,
       });
     }
     return results;
   }
 
-  async searchWikidata(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
-    const cacheKey = `WIKIDATA:${JSON.stringify({
+  async searchWikidata(query: PlaceCandidatesSearchQueryDto): Promise<NormalizedExternalPlace[]> {
+    const cacheKey = JSON.stringify({
       q: query.q ?? '',
       category: query.category ?? '',
       province: query.province ?? '',
       ward: query.ward ?? '',
-    })}`;
-    const cached = this.getCached(cacheKey);
+    });
+    const cached = this.cache.get('WIKIDATA', cacheKey);
     if (cached) return cached;
 
     const baseTerm = resolveBaseTerm(query);
     if (baseTerm) {
       const items = await this.fetchWikidataSingle(baseTerm, query, query.category, 8);
-      this.setCached(cacheKey, items);
+      this.cache.set('WIKIDATA', cacheKey, items);
       return items;
     }
 
     const settled = await Promise.allSettled(
       DEFAULT_WIKIDATA_BUCKETS.map(b => this.fetchWikidataSingle(b.term, query, b.category, 6)),
     );
-    const groups: RawCandidate[][] = [];
-    let lastError: UpstreamError | undefined;
+    const groups: NormalizedExternalPlace[][] = [];
+    let lastError: UpstreamProviderError | undefined;
     for (const outcome of settled) {
-      if (outcome.status === 'fulfilled') {
-        groups.push(outcome.value);
-      } else if (outcome.reason instanceof UpstreamError) {
-        lastError = outcome.reason;
-      }
+      if (outcome.status === 'fulfilled') groups.push(outcome.value);
+      else if (outcome.reason instanceof UpstreamProviderError) lastError = outcome.reason;
     }
-    const merged = interleaveAndDedupe(groups);
-    if (merged.length === 0 && lastError) {
-      throw lastError;
-    }
-    if (merged.length > 0) {
-      this.setCached(cacheKey, merged);
-    }
-    return merged;
+    const { items } = deduplicateAndEnrichCandidates(groups);
+    if (items.length === 0 && lastError) throw lastError;
+    if (items.length > 0) this.cache.set('WIKIDATA', cacheKey, items);
+    return items;
   }
 
-  async searchGooglePlaces(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
-    const apiKey = this.config.placeProviders?.googlePlacesApiKey;
-    if (!apiKey) {
-      return [];
+  /** Enriches OSM/Overpass places that carry a `wikidata` Q-ID with website, image, and description from Wikidata. */
+  private async enrichItemsWithWikidata(items: NormalizedExternalPlace[]): Promise<void> {
+    const qids = [...new Set(items.map(i => i.wikidataId).filter((id): id is string => Boolean(id)))].slice(0, 20);
+    if (qids.length === 0 || !this.breaker.canRequest('WIKIDATA')) return;
+    try {
+      const api = this.config.placeProviders?.wikidataApiUrl ?? 'https://www.wikidata.org/w/api.php';
+      const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
+      const params = new URLSearchParams({
+        action: 'wbgetentities',
+        ids: qids.join('|'),
+        props: 'claims|descriptions',
+        languages: 'vi|en',
+        format: 'json',
+      });
+      const res = await this.fetchJson<{
+        entities?: Record<
+          string,
+          {
+            descriptions?: { vi?: { value?: string }; en?: { value?: string } };
+            claims?: {
+              P856?: { mainsnak?: { datavalue?: { value?: string } } }[];
+              P18?: { mainsnak?: { datavalue?: { value?: string } } }[];
+            };
+          }
+        >;
+      }>('WIKIDATA', `${api}?${params.toString()}`, { headers: { 'User-Agent': ua } }, 4000);
+
+      for (const item of items) {
+        if (!item.wikidataId) continue;
+        const entity = res.entities?.[item.wikidataId];
+        if (!entity) continue;
+        if (!item.website) {
+          item.website = normalizeWebsiteUrl(entity.claims?.P856?.[0]?.mainsnak?.datavalue?.value);
+        }
+        if (!item.description) {
+          item.description = (entity.descriptions?.vi?.value || entity.descriptions?.en?.value)?.slice(0, 400);
+        }
+        if (!item.imageUrl) {
+          const rawImg = entity.claims?.P18?.[0]?.mainsnak?.datavalue?.value;
+          if (rawImg) {
+            item.imageUrl = `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(rawImg.replace(/ /g, '_'))}?width=800`;
+          }
+        }
+      }
+    } catch {
+      // Enrichment is strictly best-effort and never breaks search
     }
+  }
+
+  /**
+   * 5) Geoapify Places API v2 — high-volume structured OSM/POI search with free 3,000 req/day tier.
+   */
+  async searchGeoapify(
+    query: PlaceCandidatesSearchQueryDto,
+    radiusOverride?: number,
+  ): Promise<NormalizedExternalPlace[]> {
+    const apiKey = this.config.placeProviders?.geoapifyApiKey;
+    if (!apiKey) return [];
+
+    const geo = this.resolveGeoContext(query);
+    const effectiveRadius = Math.min(radiusOverride ?? geo.radiusMeters, 25_000);
+    const cacheKey = JSON.stringify({
+      q: query.q ?? '',
+      category: query.category ?? '',
+      province: geo.provinceCode ?? '',
+      lat: geo.lat ? Number(geo.lat.toFixed(3)) : '',
+      lng: geo.lng ? Number(geo.lng.toFixed(3)) : '',
+      r: effectiveRadius,
+    });
+    const cached = this.cache.get('GEOAPIFY', cacheKey);
+    if (cached) return cached;
+
+    const intent = detectStudyIntent(query.q, query.category);
+    const params = new URLSearchParams({
+      categories: intent.geoapifyCategories.join(','),
+      lang: 'vi',
+      limit: '40',
+      apiKey,
+    });
+    if (query.q?.trim()) {
+      params.set('name', query.q.trim());
+    }
+    if (geo.lat !== undefined && geo.lng !== undefined) {
+      params.set('filter', `circle:${geo.lng},${geo.lat},${effectiveRadius}`);
+      params.set('bias', `proximity:${geo.lng},${geo.lat}`);
+    } else {
+      params.set('filter', 'rect:102.0,8.0,110.0,23.5');
+    }
+
+    type GeoapifyFeature = {
+      properties?: {
+        place_id?: string;
+        name?: string;
+        formatted?: string;
+        address_line1?: string;
+        city?: string;
+        state?: string;
+        lat?: number;
+        lon?: number;
+        categories?: string[];
+        website?: string;
+        opening_hours?: string;
+        contact?: { phone?: string };
+        datasource?: { raw?: Record<string, string> };
+      };
+    };
+
+    const res = await this.fetchJson<{ features?: GeoapifyFeature[] }>(
+      'GEOAPIFY',
+      `https://api.geoapify.com/v2/places?${params.toString()}`,
+      { headers: { Accept: 'application/json' } },
+    );
+
+    const items: NormalizedExternalPlace[] = [];
+    for (const f of res.features ?? []) {
+      const p = f.properties;
+      if (!p?.name || typeof p.lat !== 'number' || typeof p.lon !== 'number') continue;
+      if (!isInVietnamBounds(p.lat, p.lon)) continue;
+      const name = normalizePlaceName(p.name);
+      if (!name) continue;
+      const classified = classifyStudyPlace({
+        name,
+        categories: p.categories,
+        fallbackCategory: query.category ?? PlaceCategory.CAFE,
+      });
+      if (!classified) continue;
+
+      const raw = p.datasource?.raw ?? {};
+      const province =
+        resolveProvinceFromText(p.city || p.state) ??
+        findProvinceByCode(geo.provinceCode) ??
+        nearestProvinceByCoords(p.lat, p.lon);
+
+      items.push({
+        provider: PlaceOrigin.GEOAPIFY,
+        sourceEngine: 'GEOAPIFY',
+        providerPlaceId: p.place_id ?? `geoapify/${p.lat.toFixed(5)},${p.lon.toFixed(5)}`,
+        name,
+        nameNormalized: normalizeSearchText(name),
+        category: classified.category,
+        subcategory: classified.subcategory,
+        addressLine1: p.address_line1?.slice(0, 240),
+        addressText: p.formatted?.slice(0, 400),
+        provinceCode: province?.code,
+        location: { lat: p.lat, lng: p.lon },
+        phone: normalizeVietnamPhone(p.contact?.phone || raw.phone),
+        website: normalizeWebsiteUrl(p.website || raw.website),
+        openingHoursRaw: (p.opening_hours || raw.opening_hours)?.slice(0, 200),
+        hours: parseOsmOpeningHours(p.opening_hours || raw.opening_hours),
+        amenities: extractAmenitiesFromTags(raw),
+        licenseNotice: PROVIDER_CATALOG.GEOAPIFY.licenseNotice,
+        storedFields: ['name', 'address', 'location', 'category', 'phone', 'website', 'hours', 'amenities'],
+        bulkImportAllowed: true,
+      });
+    }
+
+    this.cache.set('GEOAPIFY', cacheKey, items);
+    return items;
+  }
+
+  /**
+   * 6) Goong Maps Vietnam Places API — deep Vietnam street/alley/cafe coverage.
+   */
+  async searchGoong(
+    query: PlaceCandidatesSearchQueryDto,
+    radiusOverride?: number,
+  ): Promise<NormalizedExternalPlace[]> {
+    const apiKey = this.config.placeProviders?.goongApiKey;
+    if (!apiKey) return [];
+
+    const geo = this.resolveGeoContext(query);
+    const effectiveRadiusKm = Math.max(1, Math.min(Math.round((radiusOverride ?? geo.radiusMeters) / 1000), 50));
+    const baseTerm = resolveBaseTerm(query) || 'quán cà phê';
+    const areaSuffix = resolveAreaSuffix(query);
+    const input = areaSuffix ? `${baseTerm} ${areaSuffix}` : baseTerm;
+
+    const cacheKey = JSON.stringify({
+      input,
+      lat: geo.lat ? Number(geo.lat.toFixed(3)) : '',
+      lng: geo.lng ? Number(geo.lng.toFixed(3)) : '',
+      r: effectiveRadiusKm,
+    });
+    const cached = this.cache.get('GOONG', cacheKey);
+    if (cached) return cached;
+
+    const params = new URLSearchParams({
+      api_key: apiKey,
+      input,
+      limit: '15',
+      radius: String(effectiveRadiusKm),
+    });
+    if (geo.lat !== undefined && geo.lng !== undefined) {
+      params.set('location', `${geo.lat},${geo.lng}`);
+    }
+
+    type GoongAutoRes = {
+      predictions?: {
+        place_id: string;
+        description?: string;
+        structured_formatting?: { main_text?: string; secondary_text?: string };
+      }[];
+    };
+
+    const auto = await this.fetchJson<GoongAutoRes>(
+      'GOONG',
+      `https://rsapi.goong.io/Place/AutoComplete?${params.toString()}`,
+    );
+    const predictions = (auto.predictions ?? []).slice(0, 10);
+    if (predictions.length === 0) return [];
+
+    type GoongDetailRes = {
+      result?: {
+        place_id: string;
+        name?: string;
+        formatted_address?: string;
+        geometry?: { location?: { lat: number; lng: number } };
+        compound?: { province?: string; commune?: string };
+      };
+    };
+
+    const detailTasks = predictions.map(pred => async () => {
+      const dParams = new URLSearchParams({ api_key: apiKey, place_id: pred.place_id });
+      const detail = await this.fetchJson<GoongDetailRes>(
+        'GOONG',
+        `https://rsapi.goong.io/Place/Detail?${dParams.toString()}`,
+      );
+      return { pred, detail: detail.result };
+    });
+
+    const settled = await runWithConcurrency(detailTasks, 3);
+    const items: NormalizedExternalPlace[] = [];
+
+    for (const outcome of settled) {
+      if (outcome.status !== 'fulfilled') continue;
+      const { pred, detail } = outcome.value;
+      const loc = detail?.geometry?.location;
+      if (!loc || !isInVietnamBounds(loc.lat, loc.lng)) continue;
+      const name = normalizePlaceName(
+        detail?.name || pred.structured_formatting?.main_text || pred.description?.split(',')[0],
+      );
+      if (!name) continue;
+      const classified = classifyStudyPlace({
+        name,
+        description: detail?.formatted_address || pred.description,
+        fallbackCategory: query.category ?? PlaceCategory.CAFE,
+      });
+      if (!classified) continue;
+
+      const province =
+        resolveProvinceFromText(detail?.compound?.province || detail?.formatted_address) ??
+        findProvinceByCode(geo.provinceCode) ??
+        nearestProvinceByCoords(loc.lat, loc.lng);
+
+      items.push({
+        provider: PlaceOrigin.GOONG,
+        sourceEngine: 'GOONG',
+        providerPlaceId: detail?.place_id ?? pred.place_id,
+        name,
+        nameNormalized: normalizeSearchText(name),
+        category: classified.category,
+        subcategory: classified.subcategory,
+        addressLine1: detail?.formatted_address?.split(',')[0]?.trim()?.slice(0, 240),
+        addressText: (detail?.formatted_address || pred.description)?.slice(0, 400),
+        provinceCode: province?.code,
+        location: { lat: loc.lat, lng: loc.lng },
+        amenities: [],
+        licenseNotice: PROVIDER_CATALOG.GOONG.licenseNotice,
+        storedFields: ['name', 'address', 'location', 'category'],
+        bulkImportAllowed: true,
+      });
+    }
+
+    this.cache.set('GOONG', cacheKey, items);
+    return items;
+  }
+
+  /**
+   * 7) Google Places API (New) — STRICT TOS compliance: NO caching, NO bulk DB scraping, full 403/429 diagnostics.
+   */
+  async searchGooglePlaces(
+    query: PlaceCandidatesSearchQueryDto,
+    radiusOverride?: number,
+  ): Promise<NormalizedExternalPlace[]> {
+    const apiKey = this.config.placeProviders?.googlePlacesApiKey;
+    if (!apiKey) return [];
+
+    const geo = this.resolveGeoContext(query);
     const baseTerm = resolveBaseTerm(query) || DEFAULT_GOOGLE_TERM;
+    const area = resolveAreaSuffix(query);
+    const textQuery = area ? `${baseTerm}, ${area}` : baseTerm;
+
     const res = await this.fetchJson<{
       places?: {
         id: string;
@@ -466,29 +1202,29 @@ export class PlaceProvidersService {
         location?: { latitude: number; longitude: number };
         googleMapsUri?: string;
         primaryType?: string;
+        nationalPhoneNumber?: string;
+        websiteUri?: string;
       }[];
-    }>('https://places.googleapis.com/v1/places:searchText', {
+    }>('GOOGLE_PLACES', 'https://places.googleapis.com/v1/places:searchText', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Goog-Api-Key': apiKey,
+        // Valid Places API (New) FieldMask covering essentials without Enterprise Atmosphere pricing bloat
         'X-Goog-FieldMask':
-          'places.id,places.displayName,places.formattedAddress,places.location,places.googleMapsUri,places.primaryType',
+          'places.id,places.displayName,places.formattedAddress,places.location,places.googleMapsUri,places.primaryType,places.nationalPhoneNumber,places.websiteUri',
       },
       body: JSON.stringify({
-        textQuery: (() => {
-          const area = resolveAreaSuffix(query);
-          return area ? `${baseTerm}, ${area}` : baseTerm;
-        })(),
+        textQuery,
         languageCode: 'vi',
         regionCode: 'VN',
-        maxResultCount: 10,
-        ...(query.lat !== undefined && query.lng !== undefined
+        maxResultCount: 20,
+        ...(geo.lat !== undefined && geo.lng !== undefined
           ? {
               locationBias: {
                 circle: {
-                  center: { latitude: query.lat, longitude: query.lng },
-                  radius: Math.min(query.radiusMeters ?? 12_000, 50_000),
+                  center: { latitude: geo.lat, longitude: geo.lng },
+                  radius: Math.min(radiusOverride ?? geo.radiusMeters, 50_000),
                 },
               },
             }
@@ -496,80 +1232,231 @@ export class PlaceProvidersService {
       }),
     });
 
-    // Strict Google Places TOS: store only providerPlaceId + link attribution, never cache arbitrary fields long-term.
-    return (res.places ?? [])
-      .filter(p => p.location && typeof p.location.latitude === 'number')
-      .map(p => ({
+    // Strict Google Places TOS: never cache; store only providerPlaceId + link attribution; bulkImportAllowed=false
+    const items: NormalizedExternalPlace[] = [];
+    for (const p of res.places ?? []) {
+      if (!p.location || typeof p.location.latitude !== 'number') continue;
+      if (!isInVietnamBounds(p.location.latitude, p.location.longitude)) continue;
+      const name = normalizePlaceName(p.displayName?.text ?? baseTerm);
+      if (!name) continue;
+      const classified = classifyStudyPlace({
+        name,
+        amenity: p.primaryType,
+        fallbackCategory: query.category ?? PlaceCategory.CAFE,
+      });
+      if (!classified) continue;
+
+      const province =
+        resolveProvinceFromText(p.formattedAddress) ??
+        findProvinceByCode(geo.provinceCode) ??
+        nearestProvinceByCoords(p.location.latitude, p.location.longitude);
+
+      items.push({
         provider: PlaceOrigin.GOOGLE_PLACES,
+        sourceEngine: 'GOOGLE_PLACES',
         providerPlaceId: p.id,
-        name: (p.displayName?.text ?? baseTerm).slice(0, 160),
+        name,
+        nameNormalized: normalizeSearchText(name),
+        category: classified.category,
+        subcategory: classified.subcategory,
+        addressLine1: p.formattedAddress?.split(',')[0]?.trim()?.slice(0, 240),
         addressText: p.formattedAddress?.slice(0, 400),
-        location: { lat: p.location!.latitude, lng: p.location!.longitude },
-        category: query.category ?? guessCategory(`${p.primaryType ?? ''} ${p.displayName?.text ?? ''}`),
+        provinceCode: province?.code,
+        location: { lat: p.location.latitude, lng: p.location.longitude },
+        phone: normalizeVietnamPhone(p.nationalPhoneNumber),
+        website: normalizeWebsiteUrl(p.websiteUri),
+        amenities: [],
         sourceUrl: p.googleMapsUri,
-        licenseNotice: 'Google Places API (chỉ lưu mã liên kết & nguồn dẫn theo điều khoản Google)',
+        licenseNotice: PROVIDER_CATALOG.GOOGLE_PLACES.licenseNotice,
         storedFields: ['providerPlaceId', 'sourceUrl'],
-      }));
+        bulkImportAllowed: false,
+      });
+    }
+    return items;
+  }
+
+  /** Annotates external candidates with existing internal DB matches so admin sees duplicates before importing. */
+  private async annotateExistingDbMatches(
+    items: NormalizedExternalPlace[],
+  ): Promise<Map<NormalizedExternalPlace, { placeId: string; score: number }>> {
+    const matchMap = new Map<NormalizedExternalPlace, { placeId: string; score: number }>();
+    if (!this.placesModel || items.length === 0) return matchMap;
+
+    try {
+      const lats = items.map(i => i.location.lat);
+      const lngs = items.map(i => i.location.lng);
+      const minLat = Math.min(...lats) - 0.003;
+      const maxLat = Math.max(...lats) + 0.003;
+      const minLng = Math.min(...lngs) - 0.003;
+      const maxLng = Math.max(...lngs) + 0.003;
+
+      const existingDocs = await this.placesModel
+        .find({
+          status: { $ne: PlaceStatus.DELETED },
+          location: {
+            $geoWithin: {
+              $box: [
+                [minLng, minLat],
+                [maxLng, maxLat],
+              ],
+            },
+          },
+        })
+        .select('_id name address location sources phone')
+        .limit(400)
+        .lean();
+
+      if (existingDocs.length === 0) return matchMap;
+
+      for (const item of items) {
+        for (const doc of existingDocs) {
+          const ev = evaluateDuplicatePair(
+            {
+              provider: item.provider,
+              providerPlaceId: item.providerPlaceId,
+              name: item.name,
+              addressText: item.addressText,
+              location: item.location,
+              phone: item.phone,
+            },
+            {
+              sources: doc.sources,
+              name: doc.name,
+              addressText: doc.address?.displayText ?? doc.address?.line1,
+              location: {
+                lat: doc.location.coordinates[1],
+                lng: doc.location.coordinates[0],
+              },
+              phone: doc.phone,
+            },
+          );
+          if (ev.same) {
+            matchMap.set(item, { placeId: String(doc._id), score: ev.similarityScore });
+            break;
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: DB annotation is best-effort
+    }
+    return matchMap;
   }
 
   async searchCandidates(query: PlaceCandidatesSearchQueryDto) {
     const { page, limit, skip } = pageParams(query);
-    const hasGoogle = Boolean(this.config.placeProviders?.googlePlacesApiKey);
+    const geo = this.resolveGeoContext(query);
+
     const requested: ExternalProviderName[] =
       query.providers && query.providers.length > 0
         ? query.providers
-        : hasGoogle
-          ? ['OSM', 'WIKIDATA', 'GOOGLE_PLACES']
-          : ['OSM', 'WIKIDATA'];
+        : ALL_SEARCH_PROVIDERS.filter(p => this.isProviderConfigured(p));
 
-    if (requested.length === 1 && requested[0] === 'GOOGLE_PLACES' && !hasGoogle) {
+    if (
+      requested.length === 1 &&
+      !this.isProviderConfigured(requested[0])
+    ) {
       throw new ApiException(
         503,
         'EXTERNAL_PROVIDER_UNAVAILABLE',
-        'Google Places API chưa được cấu hình ở máy chủ.',
+        `${PROVIDER_CATALOG[requested[0]].label} chưa được cấu hình ở máy chủ.`,
       );
     }
 
-    const tasks = requested.map(async provider => {
-      if (provider === 'OSM') return this.searchOsm(query);
-      if (provider === 'WIKIDATA') return this.searchWikidata(query);
-      return this.searchGooglePlaces(query);
-    });
+    const activeProviders = requested.filter(p => this.isProviderConfigured(p));
+    const maxConcurrency = this.config.placeProviders?.providerMaxConcurrency ?? 4;
 
-    const settled = await Promise.allSettled(tasks);
-    const groups: RawCandidate[][] = [];
-    const errors: UpstreamError[] = [];
+    const runPass = async (radiusOverride?: number) => {
+      const tasks = activeProviders.map(provider => async () => {
+        switch (provider) {
+          case 'OVERPASS':
+            return this.searchOverpass(query, radiusOverride);
+          case 'PHOTON':
+            return this.searchPhoton(query);
+          case 'OSM':
+            return this.searchOsm(query);
+          case 'WIKIDATA':
+            return this.searchWikidata(query);
+          case 'GEOAPIFY':
+            return this.searchGeoapify(query, radiusOverride);
+          case 'GOONG':
+            return this.searchGoong(query, radiusOverride);
+          case 'GOOGLE_PLACES':
+            return this.searchGooglePlaces(query, radiusOverride);
+        }
+      });
 
-    settled.forEach((outcome, idx) => {
-      if (outcome.status === 'fulfilled') {
-        groups.push(outcome.value);
-      } else {
-        const err = outcome.reason;
-        this.logger.warn(`Provider ${requested[idx]} failed: ${(err as Error)?.message}`);
-        if (err instanceof UpstreamError) errors.push(err);
-      }
-    });
+      const settled = await runWithConcurrency(tasks, maxConcurrency);
+      const groups: NormalizedExternalPlace[][] = [];
+      const errors: UpstreamProviderError[] = [];
 
-    let raw = interleaveAndDedupe(groups);
+      settled.forEach((outcome, idx) => {
+        if (outcome.status === 'fulfilled') {
+          groups.push(outcome.value);
+        } else {
+          const err = outcome.reason;
+          this.logger.warn(`Provider ${activeProviders[idx]} failed: ${(err as Error)?.message}`);
+          if (err instanceof UpstreamProviderError) errors.push(err);
+        }
+      });
 
-    if (raw.length === 0 && errors.length > 0 && errors.length === requested.length) {
+      return { groups, errors };
+    };
+
+    let { groups, errors } = await runPass();
+    let { items: raw } = deduplicateAndEnrichCandidates(groups);
+
+    // Progressive radius expansion (capped at 25km) when a region/center yields sparse results (< 6)
+    const shouldExpand =
+      query.autoExpandRadius !== false &&
+      raw.length < 6 &&
+      geo.lat !== undefined &&
+      geo.lng !== undefined &&
+      geo.radiusMeters < 20_000 &&
+      activeProviders.some(p => p === 'OVERPASS' || p === 'GEOAPIFY' || p === 'GOONG');
+
+    if (shouldExpand && this.shouldThrottleLive()) {
+      const expandedRadius = Math.min(geo.radiusMeters * 2, 25_000);
+      const second = await runPass(expandedRadius);
+      groups = [...groups, ...second.groups];
+      raw = deduplicateAndEnrichCandidates(groups).items;
+    }
+
+    if (raw.length === 0 && errors.length > 0 && errors.length === activeProviders.length) {
       const rateLimited = errors.find(e => e.code === 'UPSTREAM_RATE_LIMITED');
       const primary = rateLimited ?? errors[0];
       throw new ApiException(primary.status, primary.code, primary.message);
     }
 
-    // Apply explicit radius filter around the selected area center (when user enters radiusMeters without ward override).
-    if (query.lat !== undefined && query.lng !== undefined && query.radiusMeters !== undefined && !query.ward) {
-      const center = { lat: query.lat, lng: query.lng };
+    // Apply explicit radius filter around the selected area center (when user typed radiusMeters without ward override)
+    if (geo.lat !== undefined && geo.lng !== undefined && query.radiusMeters !== undefined && !query.ward) {
       raw = raw
-        .map(item => ({ item, dist: haversineMeters(center, item.location) }))
+        .map(item => ({
+          item,
+          dist: haversineMeters(geo.lat!, geo.lng!, item.location.lat, item.location.lng),
+        }))
         .filter(entry => entry.dist <= query.radiusMeters!)
         .sort((a, b) => a.dist - b.dist)
         .map(entry => entry.item);
+    } else if (geo.lat !== undefined && geo.lng !== undefined && query.q) {
+      // Prefer nearby hits when searching with a keyword + location
+      raw = [...raw].sort(
+        (a, b) =>
+          haversineMeters(geo.lat!, geo.lng!, a.location.lat, a.location.lng) -
+          haversineMeters(geo.lat!, geo.lng!, b.location.lat, b.location.lng),
+      );
     }
 
     const total = raw.length;
-    const slice = raw.slice(skip, skip + limit).map(item => {
+    const pageSlice = raw.slice(skip, skip + limit);
+
+    // Best-effort Wikidata enrichment for page items carrying a wikidata Q-id + DB duplicate tagging
+    await Promise.all([
+      this.enrichItemsWithWikidata(pageSlice),
+      Promise.resolve(),
+    ]);
+    const existingMatches = await this.annotateExistingDbMatches(pageSlice);
+
+    const dtoSlice = pageSlice.map(item => {
       const { token, expiresAt } = this.tokens.issue({
         provider: item.provider,
         providerPlaceId: item.providerPlaceId,
@@ -580,20 +1467,38 @@ export class PlaceProvidersService {
         licenseNote: item.licenseNotice,
         storedFields: item.storedFields,
       });
+      const existing = existingMatches.get(item);
+      const distanceMeters =
+        geo.lat !== undefined && geo.lng !== undefined
+          ? haversineMeters(geo.lat, geo.lng, item.location.lat, item.location.lng)
+          : undefined;
       return {
         candidateToken: token,
         provider: item.provider,
+        sourceEngine: item.sourceEngine,
         providerPlaceId: item.providerPlaceId,
         name: item.name,
         ...(item.addressText ? { addressText: item.addressText } : {}),
         location: item.location,
         ...(item.category ? { category: item.category } : {}),
+        ...(item.subcategory ? { subcategory: item.subcategory } : {}),
+        ...(item.phone ? { phone: item.phone } : {}),
+        ...(item.website ? { website: item.website } : {}),
+        ...(item.openingHoursRaw ? { openingHoursRaw: item.openingHoursRaw } : {}),
+        ...(item.hours ? { hours: item.hours } : {}),
+        ...(item.amenities.length > 0 ? { amenities: item.amenities } : {}),
+        ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
+        ...(item.provinceCode ? { provinceCode: item.provinceCode } : {}),
+        ...(item.wardCode ? { wardCode: item.wardCode } : {}),
+        ...(distanceMeters !== undefined ? { distanceMeters } : {}),
+        ...(existing ? { existingPlaceId: existing.placeId, duplicateScore: existing.score } : {}),
+        bulkImportAllowed: item.bulkImportAllowed,
         expiresAt,
         licenseNotice: item.licenseNotice,
       };
     });
 
-    return toPage(slice, total, page, limit);
+    return toPage(dtoSlice, total, page, limit);
   }
 
   private async matchVnAdmin(addr?: NominatimAddress): Promise<{
@@ -603,31 +1508,30 @@ export class PlaceProvidersService {
     wardName?: string;
   }> {
     if (!addr || !this.taxonomy) return {};
-    const provinceCandidates = [addr.city, addr.state, addr.province, addr.region]
-      .filter((v): v is string => Boolean(v && v.trim()));
+    const provinceCandidates = [addr.city, addr.state, addr.province, addr.region].filter(
+      (v): v is string => Boolean(v && v.trim()),
+    );
     const provincesPage = await this.taxonomy.listProvinces({ limit: 100 });
     const provinces = provincesPage.items;
 
     let matchedProvince: { code: string; name: string } | undefined;
     for (const raw of provinceCandidates) {
-      const target = stripAdminPrefix(raw, PROVINCE_PREFIXES);
+      const viaAlias = resolveProvinceFromText(raw);
+      if (viaAlias) {
+        matchedProvince =
+          provinces.find(p => p.code === viaAlias.code) ?? { code: viaAlias.code, name: viaAlias.name };
+        break;
+      }
+      const target = stripVnPrefix(raw, PROVINCE_PREFIXES);
       if (!target) continue;
-      const aliasTarget =
-        target === 'sai gon' || target === 'hcm' || target === 'ho chi minh city'
-          ? 'ho chi minh'
-          : target === 'thua thien hue'
-            ? 'hue'
-            : target;
       matchedProvince = provinces.find(p => {
-        const pNorm = stripAdminPrefix(p.name, PROVINCE_PREFIXES);
-        return pNorm === aliasTarget || pNorm.includes(aliasTarget) || aliasTarget.includes(pNorm);
+        const pNorm = stripVnPrefix(p.name, PROVINCE_PREFIXES);
+        return pNorm === target || pNorm.includes(target) || target.includes(pNorm);
       });
       if (matchedProvince) break;
     }
 
-    if (!matchedProvince) {
-      return {};
-    }
+    if (!matchedProvince) return {};
 
     const wardCandidates = [
       addr.suburb,
@@ -648,12 +1552,12 @@ export class PlaceProvidersService {
       });
       const wards = wardsPage.items;
       for (const raw of wardCandidates) {
-        const target = stripAdminPrefix(raw, WARD_PREFIXES);
+        const target = stripVnPrefix(raw, WARD_PREFIXES);
         if (!target) continue;
         matchedWard =
-          wards.find(w => stripAdminPrefix(w.name, WARD_PREFIXES) === target) ??
+          wards.find(w => stripVnPrefix(w.name, WARD_PREFIXES) === target) ??
           wards.find(w => {
-            const wNorm = stripAdminPrefix(w.name, WARD_PREFIXES);
+            const wNorm = stripVnPrefix(w.name, WARD_PREFIXES);
             return wNorm.includes(target) || target.includes(wNorm);
           });
         if (matchedWard) break;
@@ -685,11 +1589,11 @@ export class PlaceProvidersService {
       error?: string;
     };
     try {
-      res = await this.fetchJson(`${base}/reverse?${params.toString()}`, {
+      res = await this.fetchJson('OSM', `${base}/reverse?${params.toString()}`, {
         headers: { 'User-Agent': ua, Accept: 'application/json' },
       });
     } catch (err) {
-      if (err instanceof UpstreamError) {
+      if (err instanceof UpstreamProviderError) {
         throw new ApiException(err.status, err.code, err.message);
       }
       throw new ApiException(503, 'EXTERNAL_PROVIDER_UNAVAILABLE', 'Không thể tra cứu địa chỉ từ tọa độ.');
@@ -758,15 +1662,17 @@ export class PlaceProvidersService {
         'accept-language': 'vi',
       });
       try {
-        const rows = await this.fetchJson<NominatimHit[]>(`${base}/search?${params.toString()}`, {
-          headers: { 'User-Agent': ua, Accept: 'application/json' },
-        });
+        const rows = await this.fetchJson<NominatimHit[]>(
+          'OSM',
+          `${base}/search?${params.toString()}`,
+          { headers: { 'User-Agent': ua, Accept: 'application/json' } },
+        );
         if (Array.isArray(rows) && rows.length > 0 && Number.isFinite(Number(rows[0].lat))) {
           hit = rows[0];
           break;
         }
       } catch (err) {
-        if (err instanceof UpstreamError) {
+        if (err instanceof UpstreamProviderError) {
           throw new ApiException(err.status, err.code, err.message);
         }
         throw new ApiException(503, 'EXTERNAL_PROVIDER_UNAVAILABLE', 'Không thể tra cứu tọa độ từ địa chỉ.');

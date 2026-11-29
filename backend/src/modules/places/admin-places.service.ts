@@ -24,6 +24,7 @@ import { toAdminPlaceDto, toPlaceHistoryDto } from './place.mapper';
 import { PlaceFileRef } from './ports/place-file.port';
 import { CandidateTokenService } from './providers/candidate-token.service';
 import { DuplicateCheckService } from './providers/duplicate-check.service';
+import { buildPlaceSearchText, findProvinceByCode } from './providers/vn-admin-aliases';
 import { PlaceHistoryEntity } from './schemas/place-history.schema';
 import {
   PlaceEntity,
@@ -85,8 +86,14 @@ export class AdminPlacesService {
       const raw = new RegExp(escapeRegex(query.q), 'i');
       filter.$or = [
         { name: raw },
-        ...(normalized ? [{ nameNormalized: new RegExp(escapeRegex(normalized), 'i') }] : []),
+        ...(normalized
+          ? [
+              { nameNormalized: new RegExp(escapeRegex(normalized), 'i') },
+              { searchText: new RegExp(escapeRegex(normalized), 'i') },
+            ]
+          : []),
         { 'address.line1': raw },
+        { 'address.displayText': raw },
         ...(isValidObjectId(query.q) ? [{ _id: query.q }] : []),
       ];
     }
@@ -95,6 +102,47 @@ export class AdminPlacesService {
       this.places.countDocuments(filter),
     ]);
     return toPage(docs.map(toAdminPlaceDto), total, page, limit);
+  }
+
+  async sourceAnalytics() {
+    const activeFilter = { status: { $ne: PlaceStatus.DELETED } };
+    const [total, byOriginRows, byProvinceRows, byCategoryRows, byStatusRows] = await Promise.all([
+      this.places.countDocuments(activeFilter),
+      this.places.aggregate<{ _id: string; count: number }>([
+        { $match: activeFilter },
+        { $group: { _id: '$origin', count: { $sum: 1 } } },
+        { $sort: { count: -1, _id: 1 } },
+      ]),
+      this.places.aggregate<{ _id: string; count: number }>([
+        { $match: activeFilter },
+        { $group: { _id: '$address.provinceCode', count: { $sum: 1 } } },
+        { $sort: { count: -1, _id: 1 } },
+        { $limit: 34 },
+      ]),
+      this.places.aggregate<{ _id: string; count: number }>([
+        { $match: activeFilter },
+        { $group: { _id: '$category', count: { $sum: 1 } } },
+        { $sort: { count: -1, _id: 1 } },
+      ]),
+      this.places.aggregate<{ _id: string; count: number }>([
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+        { $sort: { count: -1, _id: 1 } },
+      ]),
+    ]);
+
+    return {
+      total,
+      byOrigin: byOriginRows.filter(r => r._id).map(r => ({ origin: r._id, count: r.count })),
+      byProvince: byProvinceRows
+        .filter(r => r._id)
+        .map(r => ({
+          provinceCode: r._id,
+          provinceName: findProvinceByCode(r._id)?.name ?? r._id,
+          count: r.count,
+        })),
+      byCategory: byCategoryRows.filter(r => r._id).map(r => ({ category: r._id, count: r.count })),
+      byStatus: byStatusRows.filter(r => r._id).map(r => ({ status: r._id, count: r.count })),
+    };
   }
 
   async detail(placeId: string) {
@@ -149,6 +197,14 @@ export class AdminPlacesService {
     const created = await this.places.create({
       name: dto.name,
       nameNormalized: normalizeSearchText(dto.name),
+      searchText: buildPlaceSearchText({
+        name: dto.name,
+        addressLine1: dto.address.line1,
+        addressDisplay: dto.address.displayText,
+        provinceCode: dto.address.provinceCode,
+        category: dto.category,
+        amenities: dto.amenities,
+      }),
       category: dto.category,
       description: dto.description,
       address: dto.address,
@@ -240,6 +296,24 @@ export class AdminPlacesService {
     if (dto.amenities !== undefined) update.amenities = dto.amenities;
     if (dto.quietLevel !== undefined) update.quietLevel = dto.quietLevel;
     if (dto.studySuitability !== undefined) update.studySuitability = dto.studySuitability;
+
+    if (
+      dto.name !== undefined ||
+      dto.address !== undefined ||
+      dto.category !== undefined ||
+      dto.amenities !== undefined
+    ) {
+      const nextAddress = dto.address ?? current.address;
+      update.searchText = buildPlaceSearchText({
+        name: dto.name ?? current.name,
+        addressLine1: nextAddress?.line1,
+        addressDisplay: nextAddress?.displayText,
+        provinceCode: nextAddress?.provinceCode,
+        category: nextCategory,
+        subcategory: current.subcategory,
+        amenities: dto.amenities ?? current.amenities,
+      });
+    }
 
     if (dto.attributes !== undefined || dto.category !== undefined) {
       const activeDefs = await this.attributes.findAllActiveForCategory(nextCategory);

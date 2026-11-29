@@ -4,11 +4,14 @@ import type {
   DayOfWeek,
   FieldVerifiedStatus,
   GeoPoint,
+  OpenDataSource,
   OpeningDay,
   PlaceCategory,
   PlaceOrigin,
+  PlaceSearchProvider,
   PlaceStatus,
   PriceRange,
+  ProviderHealthStatus,
   QuietLevel,
   ReviewStatus,
   StudySuitability,
@@ -32,12 +35,58 @@ export const PLACE_ORIGIN_LABEL: Record<PlaceOrigin, string> = {
   OSM: 'OpenStreetMap',
   WIKIDATA: 'Wikidata',
   GOOGLE_PLACES: 'Google Places',
+  GEOAPIFY: 'Geoapify',
+  GOONG: 'Goong VN',
+  OVERTURE: 'Overture Maps',
+  FOURSQUARE_OS: 'Foursquare OS',
   MIXED: 'Tổng hợp',
   USER_SUGGESTION: 'Đề xuất người dùng',
 };
 export const PLACE_ORIGIN_OPTIONS = (Object.entries(PLACE_ORIGIN_LABEL) as [PlaceOrigin, string][]).map(
   ([value, label]) => ({ value, label }),
 );
+
+export const PROVIDER_ENGINE_LABEL: Record<PlaceSearchProvider, string> = {
+  OVERPASS: 'OSM Overpass',
+  PHOTON: 'Photon OSM',
+  OSM: 'OSM Nominatim',
+  WIKIDATA: 'Wikidata',
+  GEOAPIFY: 'Geoapify',
+  GOONG: 'Goong VN',
+  GOOGLE_PLACES: 'Google Places (New)',
+};
+
+export const PROVIDER_HEALTH_LABEL: Record<ProviderHealthStatus, string> = {
+  HEALTHY: 'Hoạt động',
+  DEGRADED: 'Suy giảm',
+  OPEN: 'Tạm ngắt',
+  PERMISSION_DENIED: 'Lỗi quyền 403',
+  RATE_LIMITED: 'Giới hạn 429',
+  UNCONFIGURED: 'Chưa cấu hình',
+};
+
+export const PROVIDER_HEALTH_TONE: Record<
+  ProviderHealthStatus,
+  'success' | 'warning' | 'danger' | 'neutral' | 'info'
+> = {
+  HEALTHY: 'success',
+  DEGRADED: 'warning',
+  OPEN: 'danger',
+  PERMISSION_DENIED: 'danger',
+  RATE_LIMITED: 'warning',
+  UNCONFIGURED: 'neutral',
+};
+
+export const OPEN_DATA_SOURCE_LABEL: Record<OpenDataSource, string> = {
+  OSM_OVERPASS: 'OpenStreetMap Overpass (quét trực tiếp theo Tỉnh/Phường)',
+  OVERTURE: 'Overture Maps Places (GeoJSONSeq / NDJSON)',
+  FOURSQUARE_OS: 'Foursquare Open Source Places (CSV / NDJSON)',
+  GEOFABRIK: 'Geofabrik Vietnam OSM (GeoJSONSeq / NDJSON)',
+};
+
+export const OPEN_DATA_SOURCE_OPTIONS = (
+  Object.entries(OPEN_DATA_SOURCE_LABEL) as [OpenDataSource, string][]
+).map(([value, label]) => ({ value, label }));
 
 export const PLACE_STATUS_LABEL: Record<PlaceStatus, string> = {
   DRAFT: 'Bản nháp',

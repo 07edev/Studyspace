@@ -82,8 +82,14 @@ export class PlaceEntity {
   @Prop({ type: String, required: true })
   nameNormalized: string;
 
+  @Prop({ type: String, required: false })
+  searchText?: string;
+
   @Prop({ type: String, required: true, enum: Object.values(PlaceCategory) })
   category: PlaceCategory;
+
+  @Prop({ type: String, required: false })
+  subcategory?: string;
 
   @Prop({ type: String, required: false })
   description?: string;
@@ -169,6 +175,9 @@ export const PlaceSchema = SchemaFactory.createForClass(PlaceEntity);
 
 PlaceSchema.index({ location: '2dsphere' });
 PlaceSchema.index({ nameNormalized: 1, 'address.provinceCode': 1 });
+PlaceSchema.index({ 'sources.provider': 1, 'sources.providerPlaceId': 1 });
+PlaceSchema.index({ searchText: 'text', nameNormalized: 'text' });
 PlaceSchema.index({ status: 1, category: 1, ratingAverage: -1 });
-PlaceSchema.index({ status: 1, 'address.provinceCode': 1 });
+PlaceSchema.index({ status: 1, 'address.provinceCode': 1, 'address.wardCode': 1 });
+PlaceSchema.index({ status: 1, origin: 1 });
 PlaceSchema.index({ status: 1, updatedAt: -1 });

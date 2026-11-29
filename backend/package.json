@@ -13,7 +13,9 @@
     "test": "vitest run",
     "mail:test": "ts-node --transpile-only scripts/send-test-mail.ts",
     "seed:admin": "ts-node --transpile-only scripts/seed-super-admin.ts",
-    "seed:taxonomy": "ts-node --transpile-only scripts/seed-taxonomy.ts"
+    "seed:taxonomy": "ts-node --transpile-only scripts/seed-taxonomy.ts",
+    "migrate:places": "ts-node --transpile-only scripts/migrate-place-indexes.ts",
+    "import:places": "ts-node --transpile-only scripts/import-open-places.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",
