@@ -18,7 +18,11 @@ function resolveDevHost(): string {
   if (typeof scriptURL === 'string') {
     const match = scriptURL.match(/^https?:\/\/([^:/]+)/i);
     if (match?.[1]) {
-      return match[1];
+      // On Android, map `localhost` -> IPv4 `127.0.0.1` to avoid OkHttp IPv6 [::1] fallback when using adb reverse.
+      const host = match[1].toLowerCase() === 'localhost' && Platform.OS === 'android'
+        ? '127.0.0.1'
+        : match[1];
+      return host;
     }
   }
   return Platform.OS === 'android' ? '10.0.2.2' : 'localhost';
