@@ -43,6 +43,7 @@ import {
   type PlaceSort,
 } from './placeLabels';
 import { placesApi } from './placesApi';
+import { formatAmenityLabel, resolvePlaceCoverSource } from './placeVisuals';
 
 const CATEGORY_LIST: PlaceCategory[] = ['CAFE', 'LIBRARY', 'COWORKING', 'STUDY_ROOM', 'OTHER'];
 const QUIET_OPTIONS: { value: QuietLevel; label: string }[] = [
@@ -384,7 +385,7 @@ export function PlaceDetailModal({ placeId }: { placeId: string }) {
 
   return (
     <View style={styles.section}>
-      {place.images.length > 0 && (
+      {place.images.length > 0 ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.galleryRow}>
           {place.images.map((img, idx) => (
             <Pressable
@@ -396,13 +397,18 @@ export function PlaceDetailModal({ placeId }: { placeId: string }) {
               {img.url ? (
                 <Image source={{ uri: img.url }} style={styles.galleryThumb} accessibilityIgnoresInvertColors />
               ) : (
-                <View style={[styles.galleryThumb, styles.galleryPlaceholder]}>
-                  <AppText variant="caption" muted>Ảnh #{idx + 1}</AppText>
-                </View>
+                <Image source={resolvePlaceCoverSource(place)} style={styles.galleryThumb} resizeMode="cover" accessibilityIgnoresInvertColors />
               )}
             </Pressable>
           ))}
         </ScrollView>
+      ) : (
+        <Image
+          source={resolvePlaceCoverSource(place)}
+          style={styles.heroCover}
+          resizeMode="cover"
+          accessibilityIgnoresInvertColors
+        />
       )}
 
       <View style={styles.chips}>
@@ -460,7 +466,7 @@ export function PlaceDetailModal({ placeId }: { placeId: string }) {
           <AppText variant="heading">Tiện ích</AppText>
           <View style={styles.chips}>
             {place.amenities.map(code => (
-              <Chip key={code} label={code} />
+              <Chip key={code} label={formatAmenityLabel(code)} />
             ))}
           </View>
         </Card>
@@ -603,7 +609,8 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   infoCard: { gap: 8 },
   galleryRow: { gap: 10 },
-  galleryThumb: { width: 150, height: 108, borderRadius: radii.sm, backgroundColor: colors.primarySoft },
+  galleryThumb: { width: 176, height: 120, borderRadius: radii.md, backgroundColor: colors.primarySoft },
+  heroCover: { width: '100%', height: 184, borderRadius: radii.md, backgroundColor: colors.primarySoft },
   galleryPlaceholder: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
   fullPhoto: { width: '100%', height: 320, borderRadius: radii.md, backgroundColor: colors.surface },
   iconHints: { height: 0, overflow: 'hidden' },
