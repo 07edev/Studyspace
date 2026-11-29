@@ -57,12 +57,18 @@ export function PlacesPage() {
     {
       key: 'name',
       header: 'Địa điểm',
-      render: p => (
-        <div>
-          <strong>{p.name}</strong>
-          <div className="muted">{formatAddress(p.address)}</div>
-        </div>
-      ),
+      render: p => {
+        const cover = p.images.find(i => i.isCover)?.url ?? p.images[0]?.url;
+        return (
+          <div className="place-row-media">
+            {cover && <img className="place-row-thumb" src={cover} alt={p.name} />}
+            <div>
+              <strong>{p.name}</strong>
+              <div className="muted">{formatAddress(p.address)}</div>
+            </div>
+          </div>
+        );
+      },
     },
     { key: 'category', header: 'Danh mục', render: p => PLACE_CATEGORY_LABEL[p.category] },
     { key: 'origin', header: 'Nguồn', render: p => <Badge tone="neutral">{PLACE_ORIGIN_LABEL[p.origin]}</Badge> },
@@ -244,6 +250,15 @@ function PlaceQuickViewModal({ placeId, onClose }: { placeId: string; onClose: (
             <Badge tone={PLACE_STATUS_TONE[p.status]}>{PLACE_STATUS_LABEL[p.status]}</Badge>
             <Badge tone="neutral">{PLACE_ORIGIN_LABEL[p.origin]}</Badge>
           </div>
+          {p.images.length > 0 && (
+            <div className="preview-thumbs">
+              {p.images.map((img, idx) =>
+                img.url ? (
+                  <img key={img.fileId} src={img.url} alt={img.alt ?? `${p.name} ${idx + 1}`} />
+                ) : null,
+              )}
+            </div>
+          )}
           <dl className="facts">
             <dt>Danh mục</dt>
             <dd>{PLACE_CATEGORY_LABEL[p.category]}</dd>

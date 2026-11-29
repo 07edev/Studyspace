@@ -1,6 +1,9 @@
 import type { ImageSourcePropType } from 'react-native';
 import { BookOpen, Briefcase, Coffee, LampDesk, Sparkles } from 'lucide-react-native';
+import { API_BASE_URL } from '../../shared/config';
 import type { Place, PlaceCategory } from '../../shared/contracts/places';
+
+const API_ORIGIN = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
 
 const CAFE_COVER = require('../../assets/places/cafe.jpg') as ImageSourcePropType;
 const LIBRARY_COVER = require('../../assets/places/library.jpg') as ImageSourcePropType;
@@ -39,9 +42,24 @@ export const AMENITY_LABEL: Record<string, string> = {
 
 export const formatAmenityLabel = (code: string): string => AMENITY_LABEL[code] ?? code;
 
+/** Resolves backend-relative media paths (e.g. `/api/v1/places/media/:id`) against the active API origin. */
+export function resolveMediaUrl(url?: string): string | undefined {
+  if (!url) {
+    return undefined;
+  }
+  const trimmed = url.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) {
+    return trimmed;
+  }
+  return trimmed.startsWith('/') ? `${API_ORIGIN}${trimmed}` : `${API_ORIGIN}/${trimmed}`;
+}
+
 /** Returns the place's real uploaded cover image when available, or its editorial category cover artwork. */
 export function resolvePlaceCoverSource(place: Pick<Place, 'images' | 'category'>): ImageSourcePropType {
-  const realUrl = place.images.find(i => i.isCover)?.url ?? place.images[0]?.url;
+  const realUrl = resolveMediaUrl(place.images.find(i => i.isCover)?.url ?? place.images[0]?.url);
   if (realUrl) {
     return { uri: realUrl };
   }

@@ -76,4 +76,6 @@ yarn-error.log
 # Local dependency cache and verification artifacts
 .cache/
 artifacts/
+backend/uploads/
+uploads/
 

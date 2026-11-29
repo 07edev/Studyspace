@@ -5,9 +5,14 @@ export type PlaceFilePurpose = 'PLACE_IMAGE' | 'REVIEW_IMAGE' | 'EVIDENCE';
 
 const OBJECT_ID = /^[a-fA-F0-9]{24}$/;
 
+export type PlaceFileMetadata = {
+  url: string;
+  alt?: string;
+};
+
 /**
- * Port to TV3's FilesService for validating uploaded media attached to places, reviews and
- * suggestions. Replace the provider when TV3 merges into main.
+ * Port to FilesService for validating uploaded media attached to places, reviews and
+ * suggestions and resolving their public serving URLs.
  */
 export abstract class PlaceFileRef {
   abstract assertReady(
@@ -15,6 +20,8 @@ export abstract class PlaceFileRef {
     ownerId: string,
     purpose: PlaceFilePurpose,
   ): Promise<void>;
+
+  resolveMetadata?(fileIds: string[]): Promise<Map<string, PlaceFileMetadata>>;
 }
 
 @Injectable()

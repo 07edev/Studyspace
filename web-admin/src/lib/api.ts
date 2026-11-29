@@ -23,6 +23,7 @@ export type RequestOptions = {
   // false for public endpoints (login, forgot password): no bearer token, no refresh-and-retry.
   authenticated?: boolean;
   idempotencyKey?: string;
+  timeoutMs?: number;
 };
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -70,7 +71,7 @@ export function createApiClient({
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, timeoutMs);
+    }, options.timeoutMs ?? timeoutMs);
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(options.query ?? {})) {
       if (value !== undefined && value !== '') {
@@ -78,6 +79,7 @@ export function createApiClient({
       }
     }
     const url = `${baseUrl.replace(/\/$/, '')}${path}${search.size > 0 ? `?${search}` : ''}`;
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
     try {
       const response = await fetcher(url, {
         method: options.method ?? 'GET',
@@ -86,11 +88,16 @@ export function createApiClient({
           Accept: 'application/json',
           // A non-simple header: forces a CORS preflight, which the refresh cookie relies on.
           'X-Requested-With': 'XMLHttpRequest',
-          ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(options.body !== undefined && !isFormData ? { 'Content-Type': 'application/json' } : {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...(options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
         },
-        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        body:
+          options.body === undefined
+            ? undefined
+            : isFormData
+              ? (options.body as FormData)
+              : JSON.stringify(options.body),
         signal: controller.signal,
       });
       if (response.status === 204) {

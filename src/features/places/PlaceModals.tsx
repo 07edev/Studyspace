@@ -43,7 +43,7 @@ import {
   type PlaceSort,
 } from './placeLabels';
 import { placesApi } from './placesApi';
-import { formatAmenityLabel, resolvePlaceCoverSource } from './placeVisuals';
+import { formatAmenityLabel, resolveMediaUrl, resolvePlaceCoverSource } from './placeVisuals';
 
 const CATEGORY_LIST: PlaceCategory[] = ['CAFE', 'LIBRARY', 'COWORKING', 'STUDY_ROOM', 'OTHER'];
 const QUIET_OPTIONS: { value: QuietLevel; label: string }[] = [
@@ -385,22 +385,39 @@ export function PlaceDetailModal({ placeId }: { placeId: string }) {
 
   return (
     <View style={styles.section}>
-      {place.images.length > 0 ? (
+      {place.images.length === 1 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Xem ảnh 1"
+          onPress={() => open({ name: 'photo-gallery', placeId: place.id, images: place.images, initialIndex: 0 })}
+        >
+          <Image
+            source={resolvePlaceCoverSource(place)}
+            style={styles.heroCover}
+            resizeMode="cover"
+            accessibilityIgnoresInvertColors
+          />
+        </Pressable>
+      ) : place.images.length > 1 ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.galleryRow}>
-          {place.images.map((img, idx) => (
-            <Pressable
-              key={img.fileId}
-              accessibilityRole="button"
-              accessibilityLabel={`Xem ảnh ${idx + 1}`}
-              onPress={() => open({ name: 'photo-gallery', placeId: place.id, images: place.images, initialIndex: idx })}
-            >
-              {img.url ? (
-                <Image source={{ uri: img.url }} style={styles.galleryThumb} accessibilityIgnoresInvertColors />
-              ) : (
-                <Image source={resolvePlaceCoverSource(place)} style={styles.galleryThumb} resizeMode="cover" accessibilityIgnoresInvertColors />
-              )}
-            </Pressable>
-          ))}
+          {place.images.map((img, idx) => {
+            const uri = resolveMediaUrl(img.url);
+            return (
+              <Pressable
+                key={img.fileId}
+                accessibilityRole="button"
+                accessibilityLabel={`Xem ảnh ${idx + 1}`}
+                onPress={() => open({ name: 'photo-gallery', placeId: place.id, images: place.images, initialIndex: idx })}
+              >
+                <Image
+                  source={uri ? { uri } : resolvePlaceCoverSource(place)}
+                  style={styles.galleryThumb}
+                  resizeMode="cover"
+                  accessibilityIgnoresInvertColors
+                />
+              </Pressable>
+            );
+          })}
         </ScrollView>
       ) : (
         <Image
@@ -553,14 +570,15 @@ export function PhotoGalleryModal({
     );
   }
   const current = images[index];
+  const currentUri = resolveMediaUrl(current.url);
 
   return (
     <View style={styles.section}>
       <AppText variant="caption" muted>
         Ảnh {index + 1} / {images.length}
       </AppText>
-      {current.url ? (
-        <Image source={{ uri: current.url }} style={styles.fullPhoto} resizeMode="contain" accessibilityIgnoresInvertColors />
+      {currentUri ? (
+        <Image source={{ uri: currentUri }} style={styles.fullPhoto} resizeMode="contain" accessibilityIgnoresInvertColors />
       ) : (
         <View style={[styles.fullPhoto, styles.galleryPlaceholder]}>
           <AppText muted>{current.alt ?? current.fileId}</AppText>
@@ -609,8 +627,8 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   infoCard: { gap: 8 },
   galleryRow: { gap: 10 },
-  galleryThumb: { width: 176, height: 120, borderRadius: radii.md, backgroundColor: colors.primarySoft },
-  heroCover: { width: '100%', height: 184, borderRadius: radii.md, backgroundColor: colors.primarySoft },
+  galleryThumb: { width: 248, height: 164, borderRadius: radii.md, backgroundColor: colors.primarySoft },
+  heroCover: { width: '100%', height: 192, borderRadius: radii.md, backgroundColor: colors.primarySoft },
   galleryPlaceholder: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
   fullPhoto: { width: '100%', height: 320, borderRadius: radii.md, backgroundColor: colors.surface },
   iconHints: { height: 0, overflow: 'hidden' },

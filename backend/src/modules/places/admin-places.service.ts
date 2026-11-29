@@ -50,7 +50,11 @@ export class AdminPlacesService {
     private readonly duplicateCheck: DuplicateCheckService,
   ) {}
 
-  private buildImages(imageFileIds?: string[], coverFileId?: string | null): ImageRefDoc[] {
+  private async buildImages(
+    imageFileIds?: string[],
+    coverFileId?: string | null,
+    existingImages: ImageRefDoc[] = [],
+  ): Promise<ImageRefDoc[]> {
     if (!imageFileIds || imageFileIds.length === 0) {
       return [];
     }
@@ -59,12 +63,22 @@ export class AdminPlacesService {
         { field: 'coverFileId', rule: 'in', message: 'Ảnh bìa phải thuộc danh sách ảnh đã chọn.' },
       ]);
     }
+    const existingById = new Map(existingImages.map(img => [img.fileId, img]));
+    const resolved = (await this.files.resolveMetadata?.(imageFileIds)) ?? new Map();
     const chosenCover = coverFileId ?? imageFileIds[0];
-    return imageFileIds.map((fileId, idx) => ({
-      fileId,
-      sortOrder: idx,
-      isCover: fileId === chosenCover,
-    }));
+    return imageFileIds.map((fileId, idx) => {
+      const meta = resolved.get(fileId);
+      const prev = existingById.get(fileId);
+      const url = meta?.url ?? prev?.url;
+      const alt = meta?.alt ?? prev?.alt;
+      return {
+        fileId,
+        ...(url ? { url } : {}),
+        ...(alt ? { alt } : {}),
+        sortOrder: idx,
+        isCover: fileId === chosenCover,
+      };
+    });
   }
 
   private assertPriceValid(price?: { minVnd: number; maxVnd: number } | null) {
@@ -192,7 +206,7 @@ export class AdminPlacesService {
       );
     }
 
-    const images = this.buildImages(dto.imageFileIds, dto.coverFileId);
+    const images = await this.buildImages(dto.imageFileIds, dto.coverFileId);
 
     const created = await this.places.create({
       name: dto.name,
@@ -331,10 +345,10 @@ export class AdminPlacesService {
       if (imageFileIds.length > 0) {
         await this.files.assertReady(imageFileIds, actor.userId, 'PLACE_IMAGE');
       }
-      update.images = this.buildImages(imageFileIds, coverFileId);
+      update.images = await this.buildImages(imageFileIds, coverFileId, current.images ?? []);
     } else if (coverFileId !== undefined) {
       const existingIds = (current.images ?? []).map(i => i.fileId);
-      update.images = this.buildImages(existingIds, coverFileId);
+      update.images = await this.buildImages(existingIds, coverFileId, current.images ?? []);
     }
 
     const updated = await this.places

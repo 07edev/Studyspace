@@ -167,6 +167,39 @@ export function PlaceDetailPage() {
         </Card>
       </div>
 
+      {/* Space photos */}
+      <Card className="form">
+        <div className="section-head">
+          <h2>Hình ảnh không gian ({place.images.length})</h2>
+          <PermissionGate access={{ module: 'PLACES', action: 'UPDATE' }}>
+            <Link className="btn btn-secondary btn-sm" to={`/places/${place.id}/edit`}>
+              {place.images.length > 0 ? 'Thêm / Sửa ảnh' : '+ Tải ảnh không gian'}
+            </Link>
+          </PermissionGate>
+        </div>
+        {place.images.length === 0 ? (
+          <p className="muted">Chưa có hình ảnh tải lên — ứng dụng sẽ hiển thị ảnh minh họa mặc định theo danh mục.</p>
+        ) : (
+          <div className="thumb-grid">
+            {place.images.map((img, idx) => (
+              <div className="thumb-card" key={img.fileId}>
+                {img.url ? (
+                  <a href={img.url} target="_blank" rel="noreferrer">
+                    <img src={img.url} alt={img.alt ?? `${place.name} - ảnh ${idx + 1}`} />
+                  </a>
+                ) : (
+                  <div className="thumb-fallback">{img.fileId}</div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <span className="muted" style={{ fontSize: 12 }}>#{idx + 1}</span>
+                  {img.isCover && <Badge tone="success">Ảnh bìa</Badge>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
       {/* Provenance sources */}
       <Card className="form">
         <h2>Nguồn gốc dữ liệu (Provenance)</h2>

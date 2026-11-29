@@ -6,6 +6,7 @@ import React from 'react';
 import { Modal, Text } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import StudySpaceApp from '../src/app/StudySpaceApp';
+import { resolveMediaUrl, resolvePlaceCoverSource } from '../src/features/places/placeVisuals';
 import { createApiClient } from '../src/shared/api/client';
 import { SessionManager } from '../src/shared/auth/sessionManager';
 import { createMemoryTokenStorage } from '../src/shared/auth/tokenStorage';
@@ -320,5 +321,24 @@ describe('Mobile Places & Explore (M9: USR-07, USR-08, U07-U14)', () => {
     await flush();
 
     expect(patches[1]).toEqual({ subjectIds: ['sub-1'] });
+  });
+
+  test('resolves uploaded backend place media URLs and prefers cover image on mobile cards', () => {
+    const resolved = resolveMediaUrl('/api/v1/places/media/65f000000000000000000099');
+    expect(resolved).toMatch(/^https?:\/\/.+\/api\/v1\/places\/media\/65f000000000000000000099$/);
+    expect(resolveMediaUrl('https://cdn.example.com/photo.jpg')).toBe('https://cdn.example.com/photo.jpg');
+
+    const withCover = resolvePlaceCoverSource({
+      category: 'CAFE',
+      images: [
+        { fileId: 'a'.repeat(24), url: '/api/v1/places/media/1', sortOrder: 0, isCover: false },
+        { fileId: 'b'.repeat(24), url: '/api/v1/places/media/2', sortOrder: 1, isCover: true },
+      ],
+    });
+    expect(withCover).toEqual({ uri: expect.stringMatching(/\/api\/v1\/places\/media\/2$/) });
+
+    const fallback = resolvePlaceCoverSource({ category: 'LIBRARY', images: [] });
+    expect(fallback).toBeDefined();
+    expect(fallback).not.toHaveProperty('uri');
   });
 });

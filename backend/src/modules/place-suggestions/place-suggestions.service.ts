@@ -345,6 +345,10 @@ export class PlaceSuggestionsService implements OnModuleInit {
             enforceRequired: true,
           });
           const hours = validateOpeningHours(proposed.hours);
+          const resolvedImages =
+            proposed.imageFileIds && proposed.imageFileIds.length > 0
+              ? ((await this.files.resolveMetadata?.(proposed.imageFileIds)) ?? new Map())
+              : new Map();
           const [createdPlace] = await this.places.create(
             [
               {
@@ -359,11 +363,16 @@ export class PlaceSuggestionsService implements OnModuleInit {
                 },
                 phone: proposed.phone,
                 website: proposed.website,
-                images: (proposed.imageFileIds ?? []).map((fileId, idx) => ({
-                  fileId,
-                  sortOrder: idx,
-                  isCover: fileId === (proposed.coverFileId ?? proposed.imageFileIds?.[0]),
-                })),
+                images: (proposed.imageFileIds ?? []).map((fileId, idx) => {
+                  const meta = resolvedImages.get(fileId);
+                  return {
+                    fileId,
+                    ...(meta?.url ? { url: meta.url } : {}),
+                    ...(meta?.alt ? { alt: meta.alt } : {}),
+                    sortOrder: idx,
+                    isCover: fileId === (proposed.coverFileId ?? proposed.imageFileIds?.[0]),
+                  };
+                }),
                 hours,
                 price: proposed.price,
                 amenities: proposed.amenities ?? [],

@@ -86,6 +86,15 @@ export type ImageRef = {
   isCover: boolean;
 };
 
+export type UploadedPlaceImage = {
+  fileId: string;
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+  originalName?: string;
+  alt?: string;
+};
+
 export type PlaceSource = {
   provider: PlaceOrigin;
   providerPlaceId: string;

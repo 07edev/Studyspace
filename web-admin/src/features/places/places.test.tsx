@@ -404,4 +404,64 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     expect(screen.queryByRole('tab', { name: 'Thống kê nguồn & khu vực' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Đang dùng tất cả nguồn khả dụng/i)).not.toBeInTheDocument();
   });
+
+  it('uploads space photos directly on ADM-09 create form and attaches imageFileIds + coverFileId', async () => {
+    const uploadedFileId = '65f000000000000000000888';
+    const uploadedUrl = `/api/v1/places/media/${uploadedFileId}`;
+    const createdPlace = makePlace({
+      id: '65f000000000000000000777',
+      name: 'Quán Học Có Ảnh',
+      images: [{ fileId: uploadedFileId, url: uploadedUrl, sortOrder: 0, isCover: true }],
+    });
+    const postBodies: unknown[] = [];
+    let uploadReceivedFormData = false;
+
+    mockApi({
+      ...signedIn(superAdmin()),
+      ...baseTaxonomyMocks(),
+      'POST /admin/places/images': (_url, init) => {
+        uploadReceivedFormData = init?.body instanceof FormData;
+        return ok(
+          {
+            fileId: uploadedFileId,
+            url: uploadedUrl,
+            mimeType: 'image/png',
+            sizeBytes: 64,
+            originalName: 'space.png',
+          },
+          201,
+        );
+      },
+      'POST /admin/places': (_url, init) => {
+        postBodies.push(body(init));
+        return ok(createdPlace, 201);
+      },
+      [`GET /admin/places/${createdPlace.id}`]: () => ok(createdPlace),
+      'GET /admin/reviews': () => ok(page([])),
+    });
+
+    renderApp('/places/new');
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText(/Tên địa điểm/i), 'Quán Học Có Ảnh');
+    await user.type(screen.getByLabelText(/Số nhà, tên đường/i), '25 Cầu Giấy');
+
+    const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'space.png', { type: 'image/png' });
+    const fileInput = screen.getByLabelText('Tải ảnh không gian lên');
+    await user.upload(fileInput, file);
+
+    await waitFor(() => expect(uploadReceivedFormData).toBe(true));
+    expect(await screen.findByText('Ảnh bìa')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'space.png' })).toHaveAttribute('src', uploadedUrl);
+
+    await user.click(screen.getByRole('button', { name: 'Xem trước & lưu' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Xác nhận tạo địa điểm' }));
+
+    await waitFor(() => expect(postBodies).toHaveLength(1));
+    expect(postBodies[0]).toMatchObject({
+      name: 'Quán Học Có Ảnh',
+      imageFileIds: [uploadedFileId],
+      coverFileId: uploadedFileId,
+    });
+  });
 });

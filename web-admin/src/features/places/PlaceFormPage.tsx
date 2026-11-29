@@ -5,6 +5,7 @@ import type { Page } from '@contracts/api';
 import type {
   AttributeValue,
   GeocodedLocation,
+  ImageRef,
   OpeningDay,
   Place,
   PlaceCandidate,
@@ -16,6 +17,7 @@ import type {
   QuietLevel,
   StudySuitability,
   TaxonomyItem,
+  UploadedPlaceImage,
 } from '@contracts/places';
 import { ForbiddenPage, PermissionGate } from '../../auth/guards';
 import { api } from '../../lib/api';
@@ -37,7 +39,7 @@ import {
 } from '../../ui';
 import { AttributeEditorModal } from './components/AttributeEditor';
 import { DuplicateCheckModal } from './components/DuplicateCheckModal';
-import { ImageManagerModal } from './components/ImageManagerModal';
+import { ImageManagerModal, PlaceImagesEditor } from './components/ImageManagerModal';
 import { MapPicker } from './components/MapPicker';
 import { OpeningHoursModal } from './components/OpeningHoursEditor';
 import {
@@ -199,6 +201,35 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
   const [localError, setLocalError] = useState<string>();
   const [geoPending, setGeoPending] = useState<'reverse' | 'forward'>();
   const [geoNotice, setGeoNotice] = useState<string>();
+  const [uploadedCatalog, setUploadedCatalog] = useState<Record<string, ImageRef>>({});
+
+  const mergeUploadedImages = (uploaded?: UploadedPlaceImage[]) => {
+    if (!uploaded || uploaded.length === 0) return;
+    setUploadedCatalog(prev => {
+      const next = { ...prev };
+      for (const item of uploaded) {
+        next[item.fileId] = {
+          fileId: item.fileId,
+          url: item.url,
+          alt: item.alt ?? item.originalName,
+          sortOrder: 0,
+          isCover: false,
+        };
+      }
+      return next;
+    });
+  };
+
+  const knownImages = useMemo<ImageRef[]>(() => {
+    const map = new Map<string, ImageRef>();
+    for (const img of existingQuery.data?.images ?? []) {
+      map.set(img.fileId, img);
+    }
+    for (const [id, img] of Object.entries(uploadedCatalog)) {
+      map.set(id, img);
+    }
+    return Array.from(map.values());
+  }, [existingQuery.data?.images, uploadedCatalog]);
 
   // Auto-resolve accurate street/province/ward from coordinates when arriving from ADM-08 candidate import.
   useEffect(() => {
@@ -771,16 +802,36 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
         </Card>
 
         <Card className="form">
-          <h2>Giờ mở cửa, thuộc tính mở rộng & hình ảnh</h2>
+          <div className="section-head">
+            <h2>Hình ảnh không gian ({form.imageFileIds.length})</h2>
+            <Button variant="ghost" small disabled={lockedPaths.has('images')} onClick={() => setSubModal('images')}>
+              Mở trình quản lý ảnh
+            </Button>
+          </div>
+          <PlaceImagesEditor
+            images={knownImages}
+            imageFileIds={form.imageFileIds}
+            coverFileId={form.coverFileId}
+            disabled={lockedPaths.has('images')}
+            hint={lockHint('images')}
+            onUploaded={items => {
+              mergeUploadedImages(items);
+              toast(`Đã tải lên ${items.length} ảnh không gian.`);
+            }}
+            onChange={({ imageFileIds, coverFileId }) => {
+              setForm(prev => ({ ...prev, imageFileIds, coverFileId }));
+            }}
+          />
+        </Card>
+
+        <Card className="form">
+          <h2>Giờ mở cửa & thuộc tính mở rộng</h2>
           <div className="toolbar">
             <Button variant="secondary" disabled={lockedPaths.has('hours')} onClick={() => setSubModal('hours')}>
               Giờ mở cửa ({summarizeHours(form.hours)})
             </Button>
             <Button variant="secondary" disabled={lockedPaths.has('attributes')} onClick={() => setSubModal('attributes')}>
               Thuộc tính mở rộng ({form.attributes.length})
-            </Button>
-            <Button variant="secondary" disabled={lockedPaths.has('images')} onClick={() => setSubModal('images')}>
-              Quản lý ảnh ({form.imageFileIds.length})
             </Button>
           </div>
           {!isEdit && form.duplicateOverrideReason && (
@@ -886,12 +937,12 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
       {/* A21 - Quan ly anh */}
       {subModal === 'images' && (
         <ImageManagerModal
-          images={existingQuery.data?.images ?? []}
+          images={knownImages}
           imageFileIds={form.imageFileIds}
           coverFileId={form.coverFileId}
-          onSave={({ imageFileIds, coverFileId }) => {
-            update('imageFileIds', imageFileIds);
-            update('coverFileId', coverFileId);
+          onSave={({ imageFileIds, coverFileId, uploadedImages }) => {
+            mergeUploadedImages(uploadedImages);
+            setForm(prev => ({ ...prev, imageFileIds, coverFileId }));
           }}
           onClose={() => setSubModal(undefined)}
         />
@@ -926,7 +977,19 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
             <dt>Tiện ích</dt>
             <dd>{form.amenities.length > 0 ? form.amenities.join(', ') : '—'}</dd>
             <dt>Thuộc tính / Ảnh</dt>
-            <dd>{form.attributes.length} thuộc tính · {form.imageFileIds.length} ảnh</dd>
+            <dd>
+              <div>{form.attributes.length} thuộc tính · {form.imageFileIds.length} ảnh</div>
+              {form.imageFileIds.length > 0 && (
+                <div className="preview-thumbs" style={{ marginTop: 8 }}>
+                  {form.imageFileIds.map((id, idx) => {
+                    const img = knownImages.find(x => x.fileId === id);
+                    return img?.url ? (
+                      <img key={id} src={img.url} alt={img.alt ?? `Ảnh ${idx + 1}`} />
+                    ) : null;
+                  })}
+                </div>
+              )}
+            </dd>
           </dl>
 
           {!isEdit && submit.error?.code === 'DUPLICATE_PLACE_DETECTED' && (
