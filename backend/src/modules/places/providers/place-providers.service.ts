@@ -90,11 +90,59 @@ const CATEGORY_SEARCH_TERM: Record<PlaceCategory, string> = {
   [PlaceCategory.OTHER]: 'không gian học tập',
 };
 
+const DEFAULT_OSM_BUCKETS: { term: string; category: PlaceCategory }[] = [
+  { term: 'thư viện', category: PlaceCategory.LIBRARY },
+  { term: 'quán cà phê', category: PlaceCategory.CAFE },
+  { term: 'coworking', category: PlaceCategory.COWORKING },
+];
+
+const DEFAULT_WIKIDATA_BUCKETS: { term: string; category: PlaceCategory }[] = [
+  { term: 'thư viện', category: PlaceCategory.LIBRARY },
+  { term: 'coworking', category: PlaceCategory.COWORKING },
+];
+
+const DEFAULT_GOOGLE_TERM = 'thư viện, quán cà phê học bài, coworking space';
+
+const CACHE_TTL_MS = 5 * 60_000;
+const CACHE_MAX_ENTRIES = 60;
+
 const resolveBaseTerm = (query: PlaceCandidatesSearchQueryDto): string =>
   query.q?.trim() || (query.category ? CATEGORY_SEARCH_TERM[query.category] : '');
 
 const resolveAreaSuffix = (query: PlaceCandidatesSearchQueryDto): string =>
   [query.ward?.trim(), query.province?.trim()].filter(Boolean).join(', ');
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+const haversineMeters = (
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number => {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h = sinLat * sinLat + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
+  return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
+};
+
+const interleaveAndDedupe = (groups: RawCandidate[][]): RawCandidate[] => {
+  const seen = new Set<string>();
+  const merged: RawCandidate[] = [];
+  const maxLen = groups.reduce((acc, g) => Math.max(acc, g.length), 0);
+  for (let i = 0; i < maxLen; i += 1) {
+    for (const group of groups) {
+      const item = group[i];
+      if (!item) continue;
+      const key = `${item.provider}:${item.providerPlaceId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+    }
+  }
+  return merged;
+};
 
 const guessCategory = (hint?: string): PlaceCategory | undefined => {
   const lower = (hint ?? '').toLowerCase();
@@ -119,6 +167,8 @@ class UpstreamError extends Error {
 export class PlaceProvidersService {
   private readonly logger = new Logger('PlaceProviders');
   private fetcher: ProviderFetchFn = (...args) => fetch(...args);
+  private customFetcher = false;
+  private readonly providerCache = new Map<string, { expiresAt: number; items: RawCandidate[] }>();
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -128,6 +178,30 @@ export class PlaceProvidersService {
 
   setFetcher(fn: ProviderFetchFn) {
     this.fetcher = fn;
+    this.customFetcher = true;
+    this.providerCache.clear();
+  }
+
+  private getCached(key: string): RawCandidate[] | undefined {
+    const hit = this.providerCache.get(key);
+    if (!hit) return undefined;
+    if (hit.expiresAt <= Date.now()) {
+      this.providerCache.delete(key);
+      return undefined;
+    }
+    return hit.items;
+  }
+
+  private setCached(key: string, items: RawCandidate[]) {
+    if (this.providerCache.size >= CACHE_MAX_ENTRIES) {
+      const oldest = this.providerCache.keys().next().value;
+      if (oldest) this.providerCache.delete(oldest);
+    }
+    this.providerCache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, items });
+  }
+
+  private shouldThrottleLiveOsm(): boolean {
+    return !this.customFetcher && this.config.nodeEnv !== 'test';
   }
 
   private async fetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
@@ -163,22 +237,29 @@ export class PlaceProvidersService {
     }
   }
 
-  async searchOsm(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
+  private async fetchOsmSingle(
+    term: string,
+    query: PlaceCandidatesSearchQueryDto,
+    fallbackCategory?: PlaceCategory,
+    limit = 15,
+  ): Promise<RawCandidate[]> {
     const base = (this.config.placeProviders?.osmNominatimUrl ?? 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
-    const baseTerm = resolveBaseTerm(query);
     const areaSuffix = resolveAreaSuffix(query);
-    const searchQ = areaSuffix ? `${baseTerm}, ${areaSuffix}` : baseTerm;
+    const searchQ = areaSuffix ? `${term}, ${areaSuffix}` : term;
     const params = new URLSearchParams({
       q: searchQ,
       format: 'jsonv2',
       addressdetails: '1',
       countrycodes: 'vn',
-      limit: '15',
+      limit: String(limit),
     });
     if (query.lat !== undefined && query.lng !== undefined) {
-      const d = ((query.radiusMeters ?? 5000) / 111_000);
+      const d = ((query.radiusMeters ?? 12_000) / 111_000);
       params.set('viewbox', `${query.lng - d},${query.lat + d},${query.lng + d},${query.lat - d}`);
+      if (query.radiusMeters !== undefined && !query.ward) {
+        params.set('bounded', '1');
+      }
     }
     const rows = await this.fetchJson<
       {
@@ -199,14 +280,14 @@ export class PlaceProvidersService {
       .filter(r => Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lon)))
       .map(r => {
         const osmId = `${r.osm_type ?? 'node'}/${r.osm_id ?? ''}`;
-        const name = (r.name || r.display_name?.split(',')[0] || baseTerm).slice(0, 160);
+        const name = (r.name || r.display_name?.split(',')[0] || term).slice(0, 160);
         return {
           provider: PlaceOrigin.OSM,
           providerPlaceId: osmId,
           name,
           addressText: r.display_name?.slice(0, 400),
           location: { lat: Number(r.lat), lng: Number(r.lon) },
-          category: query.category ?? guessCategory(`${r.type ?? ''} ${r.category ?? ''} ${name}`),
+          category: query.category ?? guessCategory(`${r.type ?? ''} ${r.category ?? ''} ${name}`) ?? fallbackCategory,
           sourceUrl: r.osm_type && r.osm_id ? `https://www.openstreetmap.org/${r.osm_type}/${r.osm_id}` : undefined,
           licenseNotice: '© OpenStreetMap contributors (ODbL 1.0)',
           storedFields: ['name', 'address', 'location', 'category'],
@@ -214,19 +295,69 @@ export class PlaceProvidersService {
       });
   }
 
-  async searchWikidata(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
+  async searchOsm(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
+    const cacheKey = `OSM:${JSON.stringify({
+      q: query.q ?? '',
+      category: query.category ?? '',
+      province: query.province ?? '',
+      ward: query.ward ?? '',
+      lat: query.lat ?? '',
+      lng: query.lng ?? '',
+      radiusMeters: query.radiusMeters ?? '',
+    })}`;
+    const cached = this.getCached(cacheKey);
+    if (cached) return cached;
+
+    const baseTerm = resolveBaseTerm(query);
+    if (baseTerm) {
+      const items = await this.fetchOsmSingle(baseTerm, query, query.category, 15);
+      this.setCached(cacheKey, items);
+      return items;
+    }
+
+    // Default browse (no q & no category): load diverse Vietnamese study places politely within Nominatim rate limits.
+    const groups: RawCandidate[][] = [];
+    let lastError: UpstreamError | undefined;
+    for (let i = 0; i < DEFAULT_OSM_BUCKETS.length; i += 1) {
+      if (i > 0 && this.shouldThrottleLiveOsm()) {
+        await sleep(1050);
+      }
+      const bucket = DEFAULT_OSM_BUCKETS[i];
+      try {
+        const items = await this.fetchOsmSingle(bucket.term, query, bucket.category, 10);
+        groups.push(items);
+      } catch (err) {
+        if (err instanceof UpstreamError) lastError = err;
+        this.logger.warn(`OSM default bucket "${bucket.term}" failed: ${(err as Error)?.message}`);
+      }
+    }
+    const merged = interleaveAndDedupe(groups);
+    if (merged.length === 0 && lastError) {
+      throw lastError;
+    }
+    if (merged.length > 0) {
+      this.setCached(cacheKey, merged);
+    }
+    return merged;
+  }
+
+  private async fetchWikidataSingle(
+    term: string,
+    query: PlaceCandidatesSearchQueryDto,
+    fallbackCategory?: PlaceCategory,
+    limit = 8,
+  ): Promise<RawCandidate[]> {
     const api = this.config.placeProviders?.wikidataApiUrl ?? 'https://www.wikidata.org/w/api.php';
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
-    const baseTerm = resolveBaseTerm(query);
     const areaSuffix = resolveAreaSuffix(query);
-    const searchTerm = areaSuffix ? `${baseTerm} ${areaSuffix}` : baseTerm;
+    const searchTerm = areaSuffix ? `${term} ${areaSuffix}` : term;
     const searchParams = new URLSearchParams({
       action: 'wbsearchentities',
       search: searchTerm,
       language: 'vi',
       uselang: 'vi',
       format: 'json',
-      limit: '8',
+      limit: String(limit),
     });
     const searchRes = await this.fetchJson<{
       search?: { id: string; label?: string; description?: string; concepturi?: string }[];
@@ -266,7 +397,7 @@ export class PlaceProvidersService {
         name: (hit.label ?? hit.id).slice(0, 160),
         addressText: hit.description?.slice(0, 400),
         location: { lat: coord.latitude, lng: coord.longitude },
-        category: query.category ?? guessCategory(`${hit.label ?? ''} ${hit.description ?? ''}`),
+        category: query.category ?? guessCategory(`${hit.label ?? ''} ${hit.description ?? ''}`) ?? fallbackCategory,
         sourceUrl: hit.concepturi ?? `https://www.wikidata.org/wiki/${hit.id}`,
         licenseNotice: 'Wikidata (CC0 1.0 Public Domain)',
         storedFields: ['name', 'location', 'sourceUrl'],
@@ -275,12 +406,51 @@ export class PlaceProvidersService {
     return results;
   }
 
+  async searchWikidata(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
+    const cacheKey = `WIKIDATA:${JSON.stringify({
+      q: query.q ?? '',
+      category: query.category ?? '',
+      province: query.province ?? '',
+      ward: query.ward ?? '',
+    })}`;
+    const cached = this.getCached(cacheKey);
+    if (cached) return cached;
+
+    const baseTerm = resolveBaseTerm(query);
+    if (baseTerm) {
+      const items = await this.fetchWikidataSingle(baseTerm, query, query.category, 8);
+      this.setCached(cacheKey, items);
+      return items;
+    }
+
+    const settled = await Promise.allSettled(
+      DEFAULT_WIKIDATA_BUCKETS.map(b => this.fetchWikidataSingle(b.term, query, b.category, 6)),
+    );
+    const groups: RawCandidate[][] = [];
+    let lastError: UpstreamError | undefined;
+    for (const outcome of settled) {
+      if (outcome.status === 'fulfilled') {
+        groups.push(outcome.value);
+      } else if (outcome.reason instanceof UpstreamError) {
+        lastError = outcome.reason;
+      }
+    }
+    const merged = interleaveAndDedupe(groups);
+    if (merged.length === 0 && lastError) {
+      throw lastError;
+    }
+    if (merged.length > 0) {
+      this.setCached(cacheKey, merged);
+    }
+    return merged;
+  }
+
   async searchGooglePlaces(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
     const apiKey = this.config.placeProviders?.googlePlacesApiKey;
     if (!apiKey) {
       return [];
     }
-    const baseTerm = resolveBaseTerm(query);
+    const baseTerm = resolveBaseTerm(query) || DEFAULT_GOOGLE_TERM;
     const res = await this.fetchJson<{
       places?: {
         id: string;
@@ -311,7 +481,7 @@ export class PlaceProvidersService {
               locationBias: {
                 circle: {
                   center: { latitude: query.lat, longitude: query.lng },
-                  radius: Math.min(query.radiusMeters ?? 5000, 50_000),
+                  radius: Math.min(query.radiusMeters ?? 12_000, 50_000),
                 },
               },
             }
@@ -336,14 +506,6 @@ export class PlaceProvidersService {
   }
 
   async searchCandidates(query: PlaceCandidatesSearchQueryDto) {
-    if (!resolveBaseTerm(query)) {
-      throw new ApiException(
-        422,
-        'VALIDATION_ERROR',
-        'Vui lòng chọn gợi ý danh mục hoặc nhập từ khóa tìm kiếm.',
-        [{ field: 'category', rule: 'required', message: 'Cần chọn gợi ý danh mục.' }],
-      );
-    }
     const { page, limit, skip } = pageParams(query);
     const hasGoogle = Boolean(this.config.placeProviders?.googlePlacesApiKey);
     const requested: ExternalProviderName[] =
@@ -368,12 +530,12 @@ export class PlaceProvidersService {
     });
 
     const settled = await Promise.allSettled(tasks);
-    const raw: RawCandidate[] = [];
+    const groups: RawCandidate[][] = [];
     const errors: UpstreamError[] = [];
 
     settled.forEach((outcome, idx) => {
       if (outcome.status === 'fulfilled') {
-        raw.push(...outcome.value);
+        groups.push(outcome.value);
       } else {
         const err = outcome.reason;
         this.logger.warn(`Provider ${requested[idx]} failed: ${(err as Error)?.message}`);
@@ -381,10 +543,22 @@ export class PlaceProvidersService {
       }
     });
 
+    let raw = interleaveAndDedupe(groups);
+
     if (raw.length === 0 && errors.length > 0 && errors.length === requested.length) {
       const rateLimited = errors.find(e => e.code === 'UPSTREAM_RATE_LIMITED');
       const primary = rateLimited ?? errors[0];
       throw new ApiException(primary.status, primary.code, primary.message);
+    }
+
+    // Apply explicit radius filter around the selected area center (when user enters radiusMeters without ward override).
+    if (query.lat !== undefined && query.lng !== undefined && query.radiusMeters !== undefined && !query.ward) {
+      const center = { lat: query.lat, lng: query.lng };
+      raw = raw
+        .map(item => ({ item, dist: haversineMeters(center, item.location) }))
+        .filter(entry => entry.dist <= query.radiusMeters!)
+        .sort((a, b) => a.dist - b.dist)
+        .map(entry => entry.item);
     }
 
     const total = raw.length;

@@ -3,20 +3,18 @@ import { Link, useNavigate } from 'react-router-dom';
 import type { Page } from '@contracts/api';
 import type { PlaceCandidate, PlaceCategory, TaxonomyItem } from '@contracts/places';
 import { ForbiddenPage, PermissionGate } from '../../auth/guards';
-import { formatDateTime } from '../../lib/format';
-import { queryKeys, useApiQuery } from '../../lib/query';
+import { formatDateTime, useDebounced } from '../../lib/format';
+import { queryKeys, useApiQuery, usePagedQuery } from '../../lib/query';
 import {
   Badge,
   Button,
   Card,
-  Checkbox,
-  EmptyState,
-  ErrorState,
-  LoadingState,
+  DataTable,
   Modal,
   PageHeader,
   SelectField,
   TextField,
+  type Column,
 } from '../../ui';
 import { DuplicateCheckModal } from './components/DuplicateCheckModal';
 import { MapPicker } from './components/MapPicker';
@@ -28,21 +26,9 @@ import {
   VN_PROVINCE_CENTERS,
 } from './placeLabels';
 
-type ProviderCode = 'OSM' | 'WIKIDATA' | 'GOOGLE_PLACES';
-
-type SearchParams = {
-  q?: string;
-  category: PlaceCategory;
-  province?: string;
-  ward?: string;
-  lat?: number;
-  lng?: number;
-  radiusMeters?: number;
-  providers: string;
-};
-
-// ADM-08 - Tim & nhap dia diem tu nguon API ngoai (OSM / Wikidata / Google Places tuy chon)
-// + chon Tinh/Thanh pho & Phuong/Xa Viet Nam tu API v2 + A15 kiem tra trung + A17 xem truoc ban do
+// ADM-08 - Tu dong tai danh sach ung vien tu tat ca nguon (OSM / Wikidata / Google Places)
+// + bo loc truc tiep theo tu khoa, danh muc, Tinh/Phuong Viet Nam (API v2), ban kinh
+// + A15 kiem tra trung + A17 xem truoc ban do
 export function PlaceImportPage() {
   return (
     <PermissionGate access={{ module: 'PLACES', action: 'CREATE' }} fallback={<ForbiddenPage />}>
@@ -53,16 +39,16 @@ export function PlaceImportPage() {
 
 function PlaceImportContent() {
   const navigate = useNavigate();
-  const [q, setQ] = useState('');
+  const [search, setSearch] = useState('');
   const [category, setCategory] = useState<PlaceCategory | ''>('');
   const [provinceCode, setProvinceCode] = useState('');
   const [wardCode, setWardCode] = useState('');
-  const [radiusText, setRadiusText] = useState('5000');
-  const [providers, setProviders] = useState<ProviderCode[]>(['OSM', 'WIKIDATA']);
-  const [formError, setFormError] = useState<string>();
-  const [submitted, setSubmitted] = useState<SearchParams>();
+  const [radiusText, setRadiusText] = useState('');
   const [previewCandidate, setPreviewCandidate] = useState<PlaceCandidate>();
   const [dupCandidate, setDupCandidate] = useState<PlaceCandidate>();
+
+  const debouncedSearch = useDebounced(search.trim(), 400);
+  const debouncedRadiusText = useDebounced(radiusText.trim(), 400);
 
   const provincesQuery = useApiQuery<Page<TaxonomyItem>>(
     queryKeys.taxonomies.provinces,
@@ -80,66 +66,49 @@ function PlaceImportContent() {
   const provinceOptions = provinces.map(p => ({ value: p.code, label: p.name }));
   const wardOptions = wards.map(w => ({ value: w.code, label: w.name }));
 
-  const query = useApiQuery<Page<PlaceCandidate>>(
-    queryKeys.places.candidates(submitted ?? {}),
-    '/admin/place-candidates/search',
-    {
-      enabled: Boolean(submitted),
-      query: submitted
-        ? {
-            q: submitted.q,
-            category: submitted.category,
-            province: submitted.province,
-            ward: submitted.ward,
-            lat: submitted.lat,
-            lng: submitted.lng,
-            radiusMeters: submitted.radiusMeters,
-            providers: submitted.providers,
-            limit: 20,
-          }
-        : undefined,
-    },
-  );
+  const selectedProvince = provinces.find(p => p.code === provinceCode);
+  const selectedWard = wards.find(w => w.code === wardCode);
+  const center = provinceCode ? VN_PROVINCE_CENTERS[provinceCode] : undefined;
 
-  const toggleProvider = (code: ProviderCode) => {
-    setProviders(prev => (prev.includes(code) ? prev.filter(p => p !== code) : [...prev, code]));
+  const parsedRadius =
+    provinceCode && debouncedRadiusText !== '' ? Number(debouncedRadiusText) : undefined;
+  const radiusInvalid =
+    parsedRadius !== undefined &&
+    (!Number.isFinite(parsedRadius) || parsedRadius < 100 || parsedRadius > 25_000);
+  const effectiveRadius =
+    parsedRadius !== undefined && !radiusInvalid ? Math.round(parsedRadius) : undefined;
+  const shortSearchHint = search.trim().length === 1;
+
+  const filters = {
+    q: debouncedSearch.length >= 2 ? debouncedSearch : undefined,
+    category: category || undefined,
+    province: selectedProvince?.name,
+    ward: selectedWard?.name,
+    lat: center?.lat,
+    lng: center?.lng,
+    radiusMeters: effectiveRadius,
   };
 
-  const onSearch = (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!category) {
-      setFormError('Vui lòng chọn gợi ý danh mục.');
-      return;
-    }
-    const trimmed = q.trim();
-    if (trimmed.length > 0 && trimmed.length < 2) {
-      setFormError('Nếu nhập từ khóa tìm kiếm, vui lòng nhập tối thiểu 2 ký tự.');
-      return;
-    }
-    if (providers.length === 0) {
-      setFormError('Chọn ít nhất 1 nguồn dữ liệu (OSM, Wikidata hoặc Google Places).');
-      return;
-    }
-    const radiusMeters = radiusText.trim() !== '' ? Number(radiusText) : undefined;
-    if (radiusMeters !== undefined && (!Number.isFinite(radiusMeters) || radiusMeters < 100 || radiusMeters > 25000)) {
-      setFormError('Bán kính tìm kiếm phải nằm trong khoảng 100 đến 25.000 mét.');
-      return;
-    }
-    const selectedProvince = provinces.find(p => p.code === provinceCode);
-    const selectedWard = wards.find(w => w.code === wardCode);
-    const center = provinceCode ? VN_PROVINCE_CENTERS[provinceCode] : undefined;
+  const list = usePagedQuery<PlaceCandidate>(
+    queryKeys.places.candidates(filters),
+    '/admin/place-candidates/search',
+    filters,
+    20,
+  );
 
-    setFormError(undefined);
-    setSubmitted({
-      q: trimmed || undefined,
-      category,
-      province: selectedProvince?.name,
-      ward: selectedWard?.name,
-      lat: center?.lat,
-      lng: center?.lng,
-      radiusMeters,
-      providers: providers.join(','),
-    });
+  const hasActiveFilters =
+    search.trim() !== '' ||
+    category !== '' ||
+    provinceCode !== '' ||
+    wardCode !== '' ||
+    radiusText.trim() !== '';
+
+  const resetFilters = () => {
+    setSearch('');
+    setCategory('');
+    setProvinceCode('');
+    setWardCode('');
+    setRadiusText('');
   };
 
   const useCandidate = (c: PlaceCandidate) => {
@@ -152,38 +121,99 @@ function PlaceImportContent() {
     });
   };
 
+  const columns: Column<PlaceCandidate>[] = [
+    {
+      key: 'candidate',
+      header: 'Ứng viên',
+      render: c => (
+        <div>
+          <strong>{c.name}</strong>
+          {c.addressText && <div className="muted">{c.addressText}</div>}
+        </div>
+      ),
+    },
+    {
+      key: 'provider',
+      header: 'Nguồn & Bản quyền',
+      render: c => (
+        <div>
+          <Badge tone="info">{PLACE_ORIGIN_LABEL[c.provider]}</Badge>
+          {c.licenseNotice && (
+            <div className="muted" style={{ fontSize: 12 }}>
+              {c.licenseNotice}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'category',
+      header: 'Danh mục gợi ý',
+      render: c => (c.category ? PLACE_CATEGORY_LABEL[c.category] : '—'),
+    },
+    {
+      key: 'coords',
+      header: 'Tọa độ',
+      render: c => formatCoords(c.location),
+    },
+    {
+      key: 'expiresAt',
+      header: 'Hết hạn token',
+      render: c => formatDateTime(c.expiresAt),
+    },
+    {
+      key: 'actions',
+      header: '',
+      render: c => (
+        <div className="row-actions">
+          <Button variant="secondary" small onClick={() => setPreviewCandidate(c)}>
+            Bản đồ
+          </Button>
+          <Button variant="secondary" small onClick={() => setDupCandidate(c)}>
+            Kiểm tra trùng
+          </Button>
+          <Button small onClick={() => useCandidate(c)}>
+            Dùng dữ liệu này
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
   return (
     <div className="page">
       <Link to="/places">← Danh sách địa điểm</Link>
       <PageHeader
         title="Nhập địa điểm từ nguồn ngoài"
-        description="Tìm kiếm ứng viên từ OpenStreetMap, Wikidata (và Google Places nếu máy chủ có cấu hình khóa), kiểm tra trùng rồi chuyển sang biểu mẫu chuẩn hóa."
+        description="Tự động tải ứng viên từ OpenStreetMap, Wikidata và Google Places (nếu máy chủ cấu hình khóa). Dùng bộ lọc bên dưới để thu hẹp, kiểm tra trùng rồi chuyển sang biểu mẫu chuẩn hóa."
       />
 
       <Card>
-        <form className="form" onSubmit={onSearch} noValidate>
+        <div className="form" role="search">
           <div className="form-grid">
+            <TextField
+              label="Tìm kiếm"
+              placeholder="Tên địa điểm, tên đường…"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              maxLength={160}
+            />
             <SelectField
-              label="Gợi ý danh mục *"
-              placeholder="Chọn danh mục"
+              label="Danh mục"
+              placeholder="Tất cả danh mục"
               value={category}
               onChange={e => setCategory(e.target.value as PlaceCategory | '')}
               options={PLACE_CATEGORY_OPTIONS}
-            />
-            <TextField
-              label="Từ khóa tìm kiếm (tùy chọn)"
-              placeholder="vd: Khoa học Tổng hợp, Highlands Coffee…"
-              value={q}
-              onChange={e => setQ(e.target.value)}
-              maxLength={160}
             />
             <SelectField
               label="Tỉnh / Thành phố"
               placeholder={provincesQuery.isPending ? 'Đang tải tỉnh/thành…' : 'Toàn quốc'}
               value={provinceCode}
               onChange={e => {
-                setProvinceCode(e.target.value);
+                const next = e.target.value;
+                setProvinceCode(next);
                 setWardCode('');
+                if (!next) setRadiusText('');
               }}
               options={provinceOptions}
             />
@@ -206,84 +236,54 @@ function PlaceImportContent() {
               type="number"
               min={100}
               max={25000}
+              placeholder={!provinceCode ? 'Chọn tỉnh/thành trước' : 'Không giới hạn (vd: 5000)'}
               value={radiusText}
               onChange={e => setRadiusText(e.target.value)}
+              disabled={!provinceCode}
             />
           </div>
 
-          <div className="toolbar">
-            <Checkbox label="OpenStreetMap (Nominatim)" checked={providers.includes('OSM')} onChange={() => toggleProvider('OSM')} />
-            <Checkbox label="Wikidata" checked={providers.includes('WIKIDATA')} onChange={() => toggleProvider('WIKIDATA')} />
-            <Checkbox label="Google Places (tùy chọn)" checked={providers.includes('GOOGLE_PLACES')} onChange={() => toggleProvider('GOOGLE_PLACES')} />
-            <Button type="submit" loading={query.isFetching}>Tìm ứng viên</Button>
-          </div>
-          {formError && <div className="form-error" role="alert">{formError}</div>}
-        </form>
+          {(hasActiveFilters || list.isFetching || shortSearchHint || radiusInvalid) && (
+            <div className="toolbar">
+              {hasActiveFilters && (
+                <Button variant="ghost" onClick={resetFilters}>
+                  Xóa bộ lọc
+                </Button>
+              )}
+              {list.isFetching && !list.isPending && (
+                <span className="muted" style={{ fontSize: 13 }}>
+                  Đang cập nhật danh sách…
+                </span>
+              )}
+              {shortSearchHint && (
+                <span className="muted" style={{ fontSize: 13 }}>
+                  Nhập tối thiểu 2 ký tự để lọc theo từ khóa.
+                </span>
+              )}
+              {radiusInvalid && (
+                <span className="form-error" role="alert">
+                  Bán kính lọc phải nằm trong khoảng 100 đến 25.000 mét.
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </Card>
 
-      {!submitted && (
-        <EmptyState
-          title="Chọn danh mục để tìm ứng viên địa điểm"
-          description="Chọn Gợi ý danh mục (kèm Tỉnh/Thành phố, Phường/Xã hoặc từ khóa tùy chọn). Hệ thống truy vấn qua máy chủ backend và gắn ghi chú bản quyền nguồn."
-        />
-      )}
-
-      {submitted && query.isPending && <LoadingState label="Đang truy vấn nguồn ngoài…" />}
-      {submitted && query.error && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
-      {submitted && !query.isPending && !query.error && query.data && (
-        query.data.items.length === 0 ? (
-          <EmptyState
-            title="Không tìm thấy ứng viên nào"
-            description="Thử từ khóa khác, chọn tỉnh/phường khác hoặc mở rộng danh sách nguồn dữ liệu."
-          />
-        ) : (
-          <div className="table-wrap">
-            <table className="table">
-              <caption className="sr-only">Danh sách ứng viên từ nguồn ngoài</caption>
-              <thead>
-                <tr>
-                  <th>Ứng viên</th>
-                  <th>Nguồn & Bản quyền</th>
-                  <th>Danh mục gợi ý</th>
-                  <th>Tọa độ</th>
-                  <th>Hết hạn token</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {query.data.items.map(c => (
-                  <tr key={c.candidateToken}>
-                    <td>
-                      <strong>{c.name}</strong>
-                      {c.addressText && <div className="muted">{c.addressText}</div>}
-                    </td>
-                    <td>
-                      <Badge tone="info">{PLACE_ORIGIN_LABEL[c.provider]}</Badge>
-                      {c.licenseNotice && <div className="muted" style={{ fontSize: 12 }}>{c.licenseNotice}</div>}
-                    </td>
-                    <td>{c.category ? PLACE_CATEGORY_LABEL[c.category] : '—'}</td>
-                    <td>{formatCoords(c.location)}</td>
-                    <td>{formatDateTime(c.expiresAt)}</td>
-                    <td>
-                      <div className="row-actions">
-                        <Button variant="secondary" small onClick={() => setPreviewCandidate(c)}>
-                          Bản đồ
-                        </Button>
-                        <Button variant="secondary" small onClick={() => setDupCandidate(c)}>
-                          Kiểm tra trùng
-                        </Button>
-                        <Button small onClick={() => useCandidate(c)}>
-                          Dùng dữ liệu này
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
-      )}
+      <DataTable
+        query={list}
+        columns={columns}
+        rowKey={c => c.candidateToken}
+        page={list.page}
+        onPageChange={list.setPage}
+        caption="Danh sách ứng viên từ nguồn ngoài"
+        emptyTitle={hasActiveFilters ? 'Không tìm thấy ứng viên phù hợp' : 'Chưa có ứng viên nào từ nguồn ngoài'}
+        emptyDescription={
+          hasActiveFilters
+            ? 'Thử thay đổi từ khóa, chọn danh mục/khu vực khác hoặc xóa bộ lọc.'
+            : 'Hệ thống đang tải dữ liệu từ nguồn ngoài; bạn có thể thử lại hoặc chọn bộ lọc cụ thể.'
+        }
+      />
 
       {/* A17 - Xem truoc ban do ung vien */}
       {previewCandidate && (
@@ -291,7 +291,10 @@ function PlaceImportContent() {
           <MapPicker lat={previewCandidate.location.lat} lng={previewCandidate.location.lng} height={320} />
           <dl className="facts">
             <dt>Nguồn</dt>
-            <dd>{PLACE_ORIGIN_LABEL[previewCandidate.provider]} {previewCandidate.providerPlaceId ? `(${previewCandidate.providerPlaceId})` : ''}</dd>
+            <dd>
+              {PLACE_ORIGIN_LABEL[previewCandidate.provider]}{' '}
+              {previewCandidate.providerPlaceId ? `(${previewCandidate.providerPlaceId})` : ''}
+            </dd>
             <dt>Địa chỉ gốc</dt>
             <dd>{previewCandidate.addressText ?? '—'}</dd>
             <dt>Bản quyền</dt>
