@@ -98,12 +98,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     disableRateLimit: env.RATE_LIMIT_DISABLED === 'true' && nodeEnv !== 'production',
     corsOrigins: list(env.CORS_ORIGINS),
     placeProviders: {
-      osmOverpassUrl: env.OSM_OVERPASS_URL || 'https://overpass-api.de/api/interpreter',
+      osmOverpassUrl: env.OSM_OVERPASS_URL || 'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
       osmOverpassMirrors: (() => {
         const custom = list(env.OSM_OVERPASS_MIRRORS);
         if (custom.length > 0) return custom;
         return [
-          'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+          'https://overpass-api.de/api/interpreter',
           'https://overpass.private.coffee/api/interpreter',
           'https://overpass.kumi.systems/api/interpreter',
         ];

@@ -237,7 +237,7 @@ export function extractAmenitiesFromTags(tags: Record<string, string | undefined
 }
 
 const NON_STUDY_EXCLUDE =
-  /\b(hospital|benh vien|clinic|phong kham|pharmacy|nha thuoc|gas station|cay xang|fuel|hotel|khach san|motel|nha nghi|supermarket|sieu thi|bank|ngan hang|atm|police|cong an|karaoke|bar|pub|nightclub|beer club|quan nhau|bia hoi|lau nuong)\b/;
+  /\b(hospital|benh vien|clinic|phong kham|pharmacy|nha thuoc|gas station|cay xang|fuel|hotel|khach san|motel|nha nghi|supermarket|sieu thi|bank|ngan hang|atm|police|cong an|karaoke|bar|pub|nightclub|beer club|quan nhau|bia hoi|lau nuong|tru so|ubnd|uy ban nhan dan|so ban nganh|toa an|vien kiem sat|chi cuc|bo chi huy)\b/;
 
 /** Classifies raw external metadata into StudySpace category + subcategory; returns null if irrelevant for study. */
 export function classifyStudyPlace(input: {

@@ -351,14 +351,14 @@ export class PlaceProvidersService {
       throw new UpstreamProviderError('EXTERNAL_PROVIDER_UNAVAILABLE', 503, 'Overpass tạm ngắt.', false);
     }
 
-    // Build bounding boxes: target area or 3 major VN student hubs when browsing nationwide
+    // Build bounding boxes: target area (capped at 6km on initial scan for fast Overpass response) or 3 major VN hubs
     const bboxes: [number, number, number, number][] =
       geo.lat !== undefined && geo.lng !== undefined
-        ? [toBboxFromCenter(geo.lat, geo.lng, Math.min(effectiveRadius, 12_000))]
+        ? [toBboxFromCenter(geo.lat, geo.lng, Math.min(effectiveRadius, radiusOverride ? 12_000 : 6000))]
         : [
-            toBboxFromCenter(21.0285, 105.8542, 4500), // Hà Nội
-            toBboxFromCenter(10.7769, 106.7009, 4500), // TP.HCM
-            toBboxFromCenter(16.0544, 108.2022, 4500), // Đà Nẵng
+            toBboxFromCenter(21.0285, 105.8542, 4000), // Hà Nội
+            toBboxFromCenter(10.7769, 106.7009, 4000), // TP.HCM
+            toBboxFromCenter(16.0544, 108.2022, 4000), // Đà Nẵng
           ];
 
     const clausesForBbox = (b: [number, number, number, number]): string => {
@@ -1365,8 +1365,11 @@ export class PlaceProvidersService {
     const activeProviders = requested.filter(p => this.isProviderConfigured(p));
     const maxConcurrency = this.config.placeProviders?.providerMaxConcurrency ?? 4;
 
-    const runPass = async (radiusOverride?: number) => {
-      const tasks = activeProviders.map(provider => async () => {
+    const runPass = async (
+      providersToRun: ExternalProviderName[],
+      radiusOverride?: number,
+    ) => {
+      const tasks = providersToRun.map(provider => async () => {
         switch (provider) {
           case 'OVERPASS':
             return this.searchOverpass(query, radiusOverride);
@@ -1394,7 +1397,7 @@ export class PlaceProvidersService {
           groups.push(outcome.value);
         } else {
           const err = outcome.reason;
-          this.logger.warn(`Provider ${activeProviders[idx]} failed: ${(err as Error)?.message}`);
+          this.logger.warn(`Provider ${providersToRun[idx]} failed: ${(err as Error)?.message}`);
           if (err instanceof UpstreamProviderError) errors.push(err);
         }
       });
@@ -1402,21 +1405,24 @@ export class PlaceProvidersService {
       return { groups, errors };
     };
 
-    let { groups, errors } = await runPass();
+    let { groups, errors } = await runPass(activeProviders);
     let { items: raw } = deduplicateAndEnrichCandidates(groups);
 
-    // Progressive radius expansion (capped at 25km) when a region/center yields sparse results (< 6)
+    // Progressive radius expansion (capped at 25km) ONLY on spatial radius providers when results are sparse (< 6)
+    const radiusProviders = activeProviders.filter(
+      p => p === 'OVERPASS' || p === 'GEOAPIFY' || p === 'GOONG',
+    );
     const shouldExpand =
       query.autoExpandRadius !== false &&
       raw.length < 6 &&
       geo.lat !== undefined &&
       geo.lng !== undefined &&
       geo.radiusMeters < 20_000 &&
-      activeProviders.some(p => p === 'OVERPASS' || p === 'GEOAPIFY' || p === 'GOONG');
+      radiusProviders.length > 0;
 
     if (shouldExpand && this.shouldThrottleLive()) {
       const expandedRadius = Math.min(geo.radiusMeters * 2, 25_000);
-      const second = await runPass(expandedRadius);
+      const second = await runPass(radiusProviders, expandedRadius);
       groups = [...groups, ...second.groups];
       raw = deduplicateAndEnrichCandidates(groups).items;
     }
