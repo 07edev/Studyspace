@@ -202,3 +202,41 @@ export const summarizeHours = (hours?: OpeningDay[]): string => {
   const sample = openDays[0].intervals[0];
   return `${openDays.length}/7 ngày mở cửa (vd: ${sample.open}–${sample.close}${sample.overnight ? ' +1 ngày' : ''})`;
 };
+
+// Center coordinates of official Vietnam provinces/cities (matching provinces.open-api.vn v2 codes).
+export const VN_PROVINCE_CENTERS: Record<string, GeoPoint> = {
+  '01': { lat: 21.0285, lng: 105.8542 }, // Thành phố Hà Nội
+  '04': { lat: 22.6657, lng: 106.2579 }, // Tỉnh Cao Bằng
+  '08': { lat: 21.8236, lng: 105.2142 }, // Tỉnh Tuyên Quang
+  '11': { lat: 21.386, lng: 103.023 }, // Tỉnh Điện Biên
+  '12': { lat: 22.3964, lng: 103.4582 }, // Tỉnh Lai Châu
+  '14': { lat: 21.3256, lng: 103.9188 }, // Tỉnh Sơn La
+  '15': { lat: 22.4856, lng: 103.9707 }, // Tỉnh Lào Cai
+  '19': { lat: 21.5942, lng: 105.8482 }, // Tỉnh Thái Nguyên
+  '20': { lat: 21.8537, lng: 106.7615 }, // Tỉnh Lạng Sơn
+  '22': { lat: 20.9599, lng: 107.0425 }, // Quảng Ninh
+  '24': { lat: 21.1861, lng: 106.0763 }, // Bắc Ninh
+  '25': { lat: 21.3227, lng: 105.402 }, // Tỉnh Phú Thọ
+  '31': { lat: 20.8449, lng: 106.6881 }, // Thành phố Hải Phòng
+  '33': { lat: 20.6464, lng: 106.0511 }, // Tỉnh Hưng Yên
+  '37': { lat: 20.2506, lng: 105.9745 }, // Tỉnh Ninh Bình
+  '38': { lat: 19.8067, lng: 105.7852 }, // Tỉnh Thanh Hóa
+  '40': { lat: 18.6796, lng: 105.6813 }, // Tỉnh Nghệ An
+  '42': { lat: 18.3428, lng: 105.9057 }, // Tỉnh Hà Tĩnh
+  '44': { lat: 16.8163, lng: 107.1003 }, // Tỉnh Quảng Trị
+  '46': { lat: 16.4637, lng: 107.5909 }, // Thành phố Huế
+  '48': { lat: 16.0544, lng: 108.2022 }, // Thành phố Đà Nẵng
+  '51': { lat: 15.1214, lng: 108.8044 }, // Tỉnh Quảng Ngãi
+  '52': { lat: 13.9833, lng: 108.0 }, // Tỉnh Gia Lai
+  '56': { lat: 12.2388, lng: 109.1967 }, // Tỉnh Khánh Hòa
+  '66': { lat: 12.6667, lng: 108.05 }, // Tỉnh Đắk Lắk
+  '68': { lat: 11.9404, lng: 108.4583 }, // Tỉnh Lâm Đồng
+  '75': { lat: 10.9574, lng: 106.8427 }, // Đồng Nai
+  '79': { lat: 10.7769, lng: 106.7009 }, // Thành phố Hồ Chí Minh
+  '80': { lat: 11.3352, lng: 106.1099 }, // Tỉnh Tây Ninh
+  '82': { lat: 10.4596, lng: 105.6325 }, // Tỉnh Đồng Tháp
+  '86': { lat: 10.2537, lng: 105.9722 }, // Tỉnh Vĩnh Long
+  '91': { lat: 10.3864, lng: 105.4352 }, // Tỉnh An Giang
+  '92': { lat: 10.0452, lng: 105.7469 }, // Thành phố Cần Thơ
+  '96': { lat: 9.1768, lng: 105.1524 }, // Tỉnh Cà Mau
+};

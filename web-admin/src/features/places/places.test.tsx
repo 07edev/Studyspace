@@ -36,8 +36,14 @@ const makePlace = (overrides: Partial<Place> = {}): Place => ({
 });
 
 const baseTaxonomyMocks = () => ({
-  'GET /locations/provinces': () => ok(page([{ id: 'p1', code: '79', name: 'TP. Hồ Chí Minh', active: true }])),
-  'GET /locations/wards': () => ok(page([{ id: 'w1', code: '26734', name: 'Phường Bến Nghé', parentId: 'p1', active: true }])),
+  'GET /locations/provinces': () =>
+    ok(
+      page([
+        { id: 'p01', code: '01', name: 'Thành phố Hà Nội', active: true },
+        { id: 'p79', code: '79', name: 'Thành phố Hồ Chí Minh', active: true },
+      ]),
+    ),
+  'GET /locations/wards': () => ok(page([{ id: 'w1', code: '26734', name: 'Phường Bến Nghé', parentId: 'p79', active: true }])),
   'GET /taxonomies/amenities': () => ok(page([{ id: 'a1', code: 'WIFI', name: 'Wi-Fi mạnh', active: true }])),
 });
 
@@ -103,10 +109,14 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     };
     const createdPlace = makePlace({ id: '65f000000000000000000099', name: 'Thư viện Trung Tâm', origin: 'OSM' });
     const postPayloads: unknown[] = [];
+    const searchUrls: string[] = [];
     mockApi({
       ...signedIn(superAdmin()),
       ...baseTaxonomyMocks(),
-      'GET /admin/place-candidates/search': () => ok(page([candidate])),
+      'GET /admin/place-candidates/search': url => {
+        searchUrls.push(url.toString());
+        return ok(page([candidate]));
+      },
       'POST /admin/places': (_url, init) => {
         postPayloads.push(body(init));
         return ok(createdPlace, 201);
@@ -118,9 +128,14 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     renderApp('/places/import');
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText(/Từ khóa tìm kiếm/i), 'Thư viện');
+    const provinceSelect = await screen.findByLabelText(/Địa điểm thuộc/i);
+    await waitFor(() => expect(within(provinceSelect).getByText('Thành phố Hà Nội')).toBeInTheDocument());
+    await user.selectOptions(provinceSelect, '01');
     await user.click(screen.getByRole('button', { name: 'Tìm ứng viên' }));
 
     expect(await screen.findByText('Thư viện Trung Tâm')).toBeInTheDocument();
+    expect(searchUrls[0]).toContain('province=Th%C3%A0nh+ph%E1%BB%91+H%C3%A0+N%E1%BB%99i');
+    expect(searchUrls[0]).toContain('lat=21.0285');
     await user.click(screen.getByRole('button', { name: 'Dùng dữ liệu này' }));
 
     // Now on ADM-09 prefilled with candidate data

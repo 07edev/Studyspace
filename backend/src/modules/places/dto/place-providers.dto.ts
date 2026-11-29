@@ -40,6 +40,12 @@ export class PlaceCandidatesSearchQueryDto extends PageQuery {
   q: string;
 
   @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(120)
+  province?: string;
+
+  @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(-90)

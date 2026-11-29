@@ -92,8 +92,9 @@ export class PlaceProvidersService {
   async searchOsm(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
     const base = (this.config.placeProviders?.osmNominatimUrl ?? 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
+    const searchQ = query.province ? `${query.q}, ${query.province}` : query.q;
     const params = new URLSearchParams({
-      q: query.q,
+      q: searchQ,
       format: 'jsonv2',
       addressdetails: '1',
       countrycodes: 'vn',
@@ -140,9 +141,10 @@ export class PlaceProvidersService {
   async searchWikidata(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
     const api = this.config.placeProviders?.wikidataApiUrl ?? 'https://www.wikidata.org/w/api.php';
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
+    const searchTerm = query.province ? `${query.q} ${query.province}` : query.q;
     const searchParams = new URLSearchParams({
       action: 'wbsearchentities',
-      search: query.q,
+      search: searchTerm,
       language: 'vi',
       uselang: 'vi',
       format: 'json',
@@ -218,10 +220,20 @@ export class PlaceProvidersService {
           'places.id,places.displayName,places.formattedAddress,places.location,places.googleMapsUri,places.primaryType',
       },
       body: JSON.stringify({
-        textQuery: query.q,
+        textQuery: query.province ? `${query.q}, ${query.province}` : query.q,
         languageCode: 'vi',
         regionCode: 'VN',
         maxResultCount: 10,
+        ...(query.lat !== undefined && query.lng !== undefined
+          ? {
+              locationBias: {
+                circle: {
+                  center: { latitude: query.lat, longitude: query.lng },
+                  radius: Math.min(query.radiusMeters ?? 5000, 50_000),
+                },
+              },
+            }
+          : {}),
       }),
     });
 

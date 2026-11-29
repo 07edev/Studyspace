@@ -44,7 +44,7 @@ export class TaxonomyController {
   @Public()
   @Get('locations/provinces')
   provinces(@Query() query: PageQuery) {
-    return this.taxonomy.listByKind(TaxonomyKind.PROVINCE, query);
+    return this.taxonomy.listProvinces(query);
   }
 
   @Public()

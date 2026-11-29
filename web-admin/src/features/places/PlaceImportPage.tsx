@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { Page } from '@contracts/api';
-import type { PlaceCandidate, PlaceCategory } from '@contracts/places';
+import type { PlaceCandidate, PlaceCategory, TaxonomyItem } from '@contracts/places';
 import { ForbiddenPage, PermissionGate } from '../../auth/guards';
 import { formatDateTime } from '../../lib/format';
 import { queryKeys, useApiQuery } from '../../lib/query';
@@ -20,13 +20,20 @@ import {
 } from '../../ui';
 import { DuplicateCheckModal } from './components/DuplicateCheckModal';
 import { MapPicker } from './components/MapPicker';
-import { formatCoords, PLACE_CATEGORY_LABEL, PLACE_CATEGORY_OPTIONS, PLACE_ORIGIN_LABEL } from './placeLabels';
+import {
+  formatCoords,
+  PLACE_CATEGORY_LABEL,
+  PLACE_CATEGORY_OPTIONS,
+  PLACE_ORIGIN_LABEL,
+  VN_PROVINCE_CENTERS,
+} from './placeLabels';
 
 type ProviderCode = 'OSM' | 'WIKIDATA' | 'GOOGLE_PLACES';
 
 type SearchParams = {
   q: string;
   category?: PlaceCategory;
+  province?: string;
   lat?: number;
   lng?: number;
   radiusMeters?: number;
@@ -34,7 +41,7 @@ type SearchParams = {
 };
 
 // ADM-08 - Tim & nhap dia diem tu nguon API ngoai (OSM / Wikidata / Google Places tuy chon)
-// + A15 kiem tra trung + A17 xem truoc ban do ung vien
+// + chon Tinh/Thanh pho Viet Nam tu API dia gioi + A15 kiem tra trung + A17 xem truoc ban do ung vien
 export function PlaceImportPage() {
   return (
     <PermissionGate access={{ module: 'PLACES', action: 'CREATE' }} fallback={<ForbiddenPage />}>
@@ -47,14 +54,21 @@ function PlaceImportContent() {
   const navigate = useNavigate();
   const [q, setQ] = useState('');
   const [category, setCategory] = useState<PlaceCategory | ''>('');
-  const [latText, setLatText] = useState('');
-  const [lngText, setLngText] = useState('');
+  const [provinceCode, setProvinceCode] = useState('');
   const [radiusText, setRadiusText] = useState('5000');
   const [providers, setProviders] = useState<ProviderCode[]>(['OSM', 'WIKIDATA']);
   const [formError, setFormError] = useState<string>();
   const [submitted, setSubmitted] = useState<SearchParams>();
   const [previewCandidate, setPreviewCandidate] = useState<PlaceCandidate>();
   const [dupCandidate, setDupCandidate] = useState<PlaceCandidate>();
+
+  const provincesQuery = useApiQuery<Page<TaxonomyItem>>(
+    queryKeys.taxonomies.provinces,
+    '/locations/provinces',
+    { query: { limit: 100 } },
+  );
+  const provinces = provincesQuery.data?.items ?? [];
+  const provinceOptions = provinces.map(p => ({ value: p.code, label: p.name }));
 
   const query = useApiQuery<Page<PlaceCandidate>>(
     queryKeys.places.candidates(submitted ?? {}),
@@ -65,6 +79,7 @@ function PlaceImportContent() {
         ? {
             q: submitted.q,
             category: submitted.category,
+            province: submitted.province,
             lat: submitted.lat,
             lng: submitted.lng,
             radiusMeters: submitted.radiusMeters,
@@ -90,29 +105,29 @@ function PlaceImportContent() {
       setFormError('Chọn ít nhất 1 nguồn dữ liệu (OSM, Wikidata hoặc Google Places).');
       return;
     }
-    const lat = latText.trim() !== '' ? Number(latText) : undefined;
-    const lng = lngText.trim() !== '' ? Number(lngText) : undefined;
-    if ((lat !== undefined) !== (lng !== undefined)) {
-      setFormError('Cần nhập đồng thời cả Vĩ độ (lat) và Kinh độ (lng), hoặc để trống cả hai.');
-      return;
-    }
-    if (lat !== undefined && (!Number.isFinite(lat) || lat < -90 || lat > 90)) {
-      setFormError('Vĩ độ (lat) phải nằm trong khoảng -90 đến 90.');
-      return;
-    }
-    if (lng !== undefined && (!Number.isFinite(lng) || lng < -180 || lng > 180)) {
-      setFormError('Kinh độ (lng) phải nằm trong khoảng -180 đến 180.');
-      return;
-    }
     const radiusMeters = radiusText.trim() !== '' ? Number(radiusText) : undefined;
+    if (radiusMeters !== undefined && (!Number.isFinite(radiusMeters) || radiusMeters < 100 || radiusMeters > 25000)) {
+      setFormError('Bán kính tìm kiếm phải nằm trong khoảng 100 đến 25.000 mét.');
+      return;
+    }
+    const selectedProvince = provinces.find(p => p.code === provinceCode);
+    const center = provinceCode ? VN_PROVINCE_CENTERS[provinceCode] : undefined;
+
     setFormError(undefined);
     setSubmitted({
       q: trimmed,
       category: category || undefined,
-      lat,
-      lng,
-      radiusMeters: Number.isFinite(radiusMeters) ? radiusMeters : undefined,
+      province: selectedProvince?.name,
+      lat: center?.lat,
+      lng: center?.lng,
+      radiusMeters,
       providers: providers.join(','),
+    });
+  };
+
+  const useCandidate = (c: PlaceCandidate) => {
+    navigate('/places/new', {
+      state: { candidate: c, provinceCode: provinceCode || undefined },
     });
   };
 
@@ -141,17 +156,12 @@ function PlaceImportContent() {
               onChange={e => setCategory(e.target.value as PlaceCategory | '')}
               options={PLACE_CATEGORY_OPTIONS}
             />
-            <TextField
-              label="Vĩ độ tâm tìm kiếm (tùy chọn)"
-              placeholder="vd: 10.7769"
-              value={latText}
-              onChange={e => setLatText(e.target.value)}
-            />
-            <TextField
-              label="Kinh độ tâm tìm kiếm (tùy chọn)"
-              placeholder="vd: 106.7009"
-              value={lngText}
-              onChange={e => setLngText(e.target.value)}
+            <SelectField
+              label="Địa điểm thuộc (Tỉnh / Thành phố)"
+              placeholder={provincesQuery.isPending ? 'Đang tải danh sách tỉnh thành…' : 'Toàn quốc (không giới hạn)'}
+              value={provinceCode}
+              onChange={e => setProvinceCode(e.target.value)}
+              options={provinceOptions}
             />
             <TextField
               label="Bán kính (mét)"
@@ -186,7 +196,7 @@ function PlaceImportContent() {
         query.data.items.length === 0 ? (
           <EmptyState
             title="Không tìm thấy ứng viên nào"
-            description="Thử từ khóa khác hoặc mở rộng danh sách nguồn dữ liệu."
+            description="Thử từ khóa khác, chọn tỉnh/thành phố khác hoặc mở rộng danh sách nguồn dữ liệu."
           />
         ) : (
           <div className="table-wrap">
@@ -224,10 +234,7 @@ function PlaceImportContent() {
                         <Button variant="secondary" small onClick={() => setDupCandidate(c)}>
                           Kiểm tra trùng
                         </Button>
-                        <Button
-                          small
-                          onClick={() => navigate('/places/new', { state: { candidate: c } })}
-                        >
+                        <Button small onClick={() => useCandidate(c)}>
                           Dùng dữ liệu này
                         </Button>
                       </div>
@@ -254,7 +261,7 @@ function PlaceImportContent() {
           </dl>
           <div className="modal-actions">
             <Button variant="ghost" onClick={() => setPreviewCandidate(undefined)}>Đóng</Button>
-            <Button onClick={() => navigate('/places/new', { state: { candidate: previewCandidate } })}>
+            <Button onClick={() => useCandidate(previewCandidate)}>
               Dùng dữ liệu này
             </Button>
           </div>
