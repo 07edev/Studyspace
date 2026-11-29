@@ -246,6 +246,16 @@ export type DuplicateResult = {
   requiresReview: boolean;
 };
 
+export type GeocodedLocation = {
+  location: GeoPoint;
+  line1?: string;
+  provinceCode?: string;
+  provinceName?: string;
+  wardCode?: string;
+  wardName?: string;
+  displayText?: string;
+};
+
 export type PlaceMapFeature = {
   placeId: string;
   name: string;

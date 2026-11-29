@@ -4,7 +4,9 @@ import { Throttle } from '@nestjs/throttler';
 import { RequirePermission } from '../../common/decorators/auth.decorators';
 import {
   DuplicateCheckDto,
+  ForwardGeocodeQueryDto,
   PlaceCandidatesSearchQueryDto,
+  ReverseGeocodeQueryDto,
 } from './dto/place-providers.dto';
 import { DuplicateCheckService } from './providers/duplicate-check.service';
 import { PlaceProvidersService } from './providers/place-providers.service';
@@ -30,5 +32,19 @@ export class AdminPlaceProvidersController {
   @Post('places/duplicate-check')
   checkDuplicate(@Body() dto: DuplicateCheckDto) {
     return this.duplicateCheck.check(dto);
+  }
+
+  @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  @RequirePermission('PLACES', 'READ')
+  @Get('locations/reverse')
+  reverseGeocode(@Query() query: ReverseGeocodeQueryDto) {
+    return this.providers.reverseGeocode(query);
+  }
+
+  @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  @RequirePermission('PLACES', 'READ')
+  @Get('locations/geocode')
+  forwardGeocode(@Query() query: ForwardGeocodeQueryDto) {
+    return this.providers.forwardGeocode(query);
   }
 }

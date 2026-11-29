@@ -4,6 +4,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { Page } from '@contracts/api';
 import type {
   AttributeValue,
+  GeocodedLocation,
   OpeningDay,
   Place,
   PlaceCandidate,
@@ -196,6 +197,33 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
   const [hydratedId, setHydratedId] = useState<string>();
   const [subModal, setSubModal] = useState<SubModal>();
   const [localError, setLocalError] = useState<string>();
+  const [geoPending, setGeoPending] = useState<'reverse' | 'forward'>();
+  const [geoNotice, setGeoNotice] = useState<string>();
+
+  // Auto-resolve accurate street/province/ward from coordinates when arriving from ADM-08 candidate import.
+  useEffect(() => {
+    if (isEdit || !candidate) return;
+    const controller = new AbortController();
+    api
+      .request<GeocodedLocation>('/admin/locations/reverse', {
+        query: { lat: candidate.location.lat, lng: candidate.location.lng },
+        signal: controller.signal,
+      })
+      .then(res => {
+        if (controller.signal.aborted) return;
+        const apply = (prev: FormState): FormState => ({
+          ...prev,
+          line1: res.line1 ?? prev.line1,
+          provinceCode: res.provinceCode ?? prev.provinceCode,
+          wardCode: res.wardCode ?? prev.wardCode,
+          displayText: res.displayText ?? prev.displayText,
+        });
+        setForm(apply);
+        setBaseline(apply);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [isEdit, candidate]);
 
   useEffect(() => {
     if (isEdit && existingQuery.data && hydratedId !== `${existingQuery.data.id}:${existingQuery.data.version}`) {
@@ -270,6 +298,71 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
   const parsedLat = Number(form.lat);
   const parsedLng = Number(form.lng);
   const coordsValid = Number.isFinite(parsedLat) && parsedLat >= -90 && parsedLat <= 90 && Number.isFinite(parsedLng) && parsedLng >= -180 && parsedLng <= 180;
+
+  const resolveAddressFromCoords = async (targetLat = parsedLat, targetLng = parsedLng) => {
+    if (
+      !Number.isFinite(targetLat) ||
+      targetLat < -90 ||
+      targetLat > 90 ||
+      !Number.isFinite(targetLng) ||
+      targetLng < -180 ||
+      targetLng > 180
+    ) {
+      setGeoNotice('Tọa độ chưa hợp lệ để suy ra địa chỉ.');
+      return;
+    }
+    setGeoPending('reverse');
+    setGeoNotice(undefined);
+    try {
+      const res = await api.request<GeocodedLocation>('/admin/locations/reverse', {
+        query: { lat: targetLat, lng: targetLng },
+      });
+      setForm(prev => ({
+        ...prev,
+        line1: res.line1 ?? prev.line1,
+        provinceCode: res.provinceCode ?? prev.provinceCode,
+        wardCode: res.wardCode ?? (res.provinceCode && res.provinceCode !== prev.provinceCode ? '' : prev.wardCode),
+        displayText: res.displayText ?? prev.displayText,
+      }));
+      const summary = [res.line1, res.wardName, res.provinceName].filter(Boolean).join(', ');
+      toast(summary ? `Đã suy ra địa chỉ: ${summary}` : 'Đã cập nhật địa chỉ từ tọa độ.');
+    } catch (err) {
+      setGeoNotice(err instanceof Error ? err.message : 'Chưa suy ra được địa chỉ từ tọa độ này.');
+    } finally {
+      setGeoPending(undefined);
+    }
+  };
+
+  const resolveCoordsFromAddress = async () => {
+    if (!form.line1.trim() && !form.provinceCode) {
+      setGeoNotice('Nhập số nhà/tên đường hoặc chọn Tỉnh/Phường trước khi tìm tọa độ.');
+      return;
+    }
+    setGeoPending('forward');
+    setGeoNotice(undefined);
+    try {
+      const res = await api.request<GeocodedLocation>('/admin/locations/geocode', {
+        query: {
+          line1: form.line1.trim() || undefined,
+          provinceCode: form.provinceCode || undefined,
+          wardCode: form.wardCode || undefined,
+        },
+      });
+      setForm(prev => ({
+        ...prev,
+        lat: String(res.location.lat),
+        lng: String(res.location.lng),
+        provinceCode: prev.provinceCode || res.provinceCode || prev.provinceCode,
+        wardCode: prev.wardCode || res.wardCode || prev.wardCode,
+        displayText: res.displayText ?? prev.displayText,
+      }));
+      toast(`Đã tìm thấy tọa độ: ${res.location.lat.toFixed(5)}, ${res.location.lng.toFixed(5)}`);
+    } catch (err) {
+      setGeoNotice(err instanceof Error ? err.message : 'Không tìm thấy tọa độ cho địa chỉ này.');
+    } finally {
+      setGeoPending(undefined);
+    }
+  };
 
   const validateClient = (): string | undefined => {
     if (form.name.trim().length < 2) return 'Tên địa điểm cần tối thiểu 2 ký tự.';
@@ -522,10 +615,31 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
         <Card className="form">
           <div className="section-head">
             <h2>Địa chỉ & Vị trí trên bản đồ</h2>
-            <Button variant="secondary" small onClick={() => setSubModal('map')}>
-              Chọn vị trí & địa giới
-            </Button>
+            <div className="toolbar">
+              <Button
+                variant="secondary"
+                small
+                disabled={lockedPaths.has('address') || !coordsValid}
+                loading={geoPending === 'reverse'}
+                onClick={() => void resolveAddressFromCoords()}
+              >
+                Suy địa chỉ từ tọa độ
+              </Button>
+              <Button
+                variant="secondary"
+                small
+                disabled={lockedPaths.has('location') || (!form.line1.trim() && !form.provinceCode)}
+                loading={geoPending === 'forward'}
+                onClick={() => void resolveCoordsFromAddress()}
+              >
+                Tìm tọa độ từ địa chỉ
+              </Button>
+              <Button variant="secondary" small onClick={() => setSubModal('map')}>
+                Chọn vị trí & địa giới
+              </Button>
+            </div>
           </div>
+          {geoNotice && <div className="banner" role="status">{geoNotice}</div>}
           <div className="form-grid">
             <TextField
               label="Số nhà, tên đường *"
@@ -715,11 +829,34 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
             onChange={pt => {
               update('lat', String(pt.lat));
               update('lng', String(pt.lng));
+              if (!lockedPaths.has('address')) {
+                void resolveAddressFromCoords(pt.lat, pt.lng);
+              }
             }}
           />
           <div className="form-grid">
             <TextField label="Vĩ độ (lat)" value={form.lat} onChange={e => update('lat', e.target.value)} />
             <TextField label="Kinh độ (lng)" value={form.lng} onChange={e => update('lng', e.target.value)} />
+          </div>
+          <div className="toolbar">
+            <Button
+              variant="secondary"
+              small
+              disabled={lockedPaths.has('address') || !coordsValid}
+              loading={geoPending === 'reverse'}
+              onClick={() => void resolveAddressFromCoords()}
+            >
+              Suy đường / phường / tỉnh từ tọa độ
+            </Button>
+            <Button
+              variant="secondary"
+              small
+              disabled={lockedPaths.has('location') || (!form.line1.trim() && !form.provinceCode)}
+              loading={geoPending === 'forward'}
+              onClick={() => void resolveCoordsFromAddress()}
+            >
+              Ghim tọa độ theo địa chỉ đã nhập
+            </Button>
           </div>
           <div className="modal-actions">
             <Button onClick={() => setSubModal(undefined)}>Xong</Button>

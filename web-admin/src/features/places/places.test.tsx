@@ -51,6 +51,24 @@ const baseTaxonomyMocks = () => ({
     return ok(page([{ id: 'w1', code: '26734', name: 'Phường Bến Nghé', parentId: 'p79', active: true }]));
   },
   'GET /taxonomies/amenities': () => ok(page([{ id: 'a1', code: 'WIFI', name: 'Wi-Fi mạnh', active: true }])),
+  'GET /admin/locations/reverse': () =>
+    ok({
+      location: { lat: 21.115109, lng: 105.485104 },
+      line1: 'Phố Thanh Vị',
+      provinceCode: '01',
+      provinceName: 'Thành phố Hà Nội',
+      wardCode: '00004',
+      wardName: 'Phường Ba Đình',
+    }),
+  'GET /admin/locations/geocode': () =>
+    ok({
+      location: { lat: 21.0338, lng: 105.8142 },
+      line1: '12 Kim Mã',
+      provinceCode: '01',
+      provinceName: 'Thành phố Hà Nội',
+      wardCode: '00004',
+      wardName: 'Phường Ba Đình',
+    }),
 });
 
 describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
@@ -246,5 +264,28 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     // Close preview or read field error mapped onto form
     await user.click(within(dialog).getByRole('button', { name: 'Quay lại sửa' }));
     expect(await screen.findByText('Tên địa điểm không hợp lệ từ server.')).toBeInTheDocument();
+  });
+
+  it('resolves address from coordinates (reverse) and coordinates from address (forward) on ADM-09', async () => {
+    mockApi({
+      ...signedIn(superAdmin()),
+      ...baseTaxonomyMocks(),
+    });
+
+    renderApp('/places/new');
+    const user = userEvent.setup();
+
+    // Reverse: coords -> street / province / ward
+    await user.click(await screen.findByRole('button', { name: 'Suy địa chỉ từ tọa độ' }));
+    expect(await screen.findByDisplayValue('Phố Thanh Vị')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Tỉnh \/ Thành phố/i)).toHaveValue('01');
+
+    // Forward: address -> coords
+    const streetInput = screen.getByLabelText(/Số nhà, tên đường/i);
+    await user.clear(streetInput);
+    await user.type(streetInput, '12 Kim Mã');
+    await user.click(screen.getByRole('button', { name: 'Tìm tọa độ từ địa chỉ' }));
+    expect(await screen.findByDisplayValue('21.0338')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('105.8142')).toBeInTheDocument();
   });
 });

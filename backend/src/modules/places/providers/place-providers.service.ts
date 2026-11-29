@@ -1,13 +1,72 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ApiException } from '../../../common/api-error';
 import { pageParams, toPage } from '../../../common/utils/page';
+import { normalizeSearchText } from '../../../common/utils/text-normalize';
 import { APP_CONFIG, type AppConfig } from '../../../config/configuration';
+import { TaxonomyService } from '../../taxonomy/taxonomy.service';
 import type {
   ExternalProviderName,
+  ForwardGeocodeQueryDto,
   PlaceCandidatesSearchQueryDto,
+  ReverseGeocodeQueryDto,
 } from '../dto/place-providers.dto';
 import { PlaceCategory, PlaceOrigin } from '../place.enums';
 import { CandidateTokenService } from './candidate-token.service';
+
+export type GeocodedLocationResult = {
+  location: { lat: number; lng: number };
+  line1?: string;
+  provinceCode?: string;
+  provinceName?: string;
+  wardCode?: string;
+  wardName?: string;
+  displayText?: string;
+};
+
+type NominatimAddress = {
+  house_number?: string;
+  road?: string;
+  pedestrian?: string;
+  residential?: string;
+  neighbourhood?: string;
+  amenity?: string;
+  suburb?: string;
+  quarter?: string;
+  city_district?: string;
+  village?: string;
+  town?: string;
+  hamlet?: string;
+  borough?: string;
+  municipality?: string;
+  city?: string;
+  state?: string;
+  province?: string;
+  region?: string;
+};
+
+const stripAdminPrefix = (raw: string, prefixes: string[]): string => {
+  let norm = normalizeSearchText(raw);
+  for (const prefix of prefixes) {
+    if (norm.startsWith(`${prefix} `)) {
+      norm = norm.slice(prefix.length + 1).trim();
+    }
+  }
+  return norm;
+};
+
+const PROVINCE_PREFIXES = ['thanh pho', 'tp', 'tinh'];
+const WARD_PREFIXES = ['phuong', 'xa', 'thi tran', 'dac khu'];
+
+const extractStreetLine = (addr?: NominatimAddress, displayName?: string): string | undefined => {
+  if (addr) {
+    const joined = [addr.house_number, addr.road].filter(Boolean).join(' ').trim();
+    if (joined) return joined.slice(0, 240);
+    const fallback = (addr.pedestrian || addr.residential || addr.neighbourhood || addr.amenity || '').trim();
+    if (fallback) return fallback.slice(0, 240);
+  }
+  const firstPart = displayName?.split(',')[0]?.trim();
+  return firstPart ? firstPart.slice(0, 240) : undefined;
+};
 
 export type ProviderFetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -64,6 +123,7 @@ export class PlaceProvidersService {
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly tokens: CandidateTokenService,
+    @Optional() private readonly taxonomy?: TaxonomyService,
   ) {}
 
   setFetcher(fn: ProviderFetchFn) {
@@ -353,5 +413,206 @@ export class PlaceProvidersService {
     });
 
     return toPage(slice, total, page, limit);
+  }
+
+  private async matchVnAdmin(addr?: NominatimAddress): Promise<{
+    provinceCode?: string;
+    provinceName?: string;
+    wardCode?: string;
+    wardName?: string;
+  }> {
+    if (!addr || !this.taxonomy) return {};
+    const provinceCandidates = [addr.city, addr.state, addr.province, addr.region]
+      .filter((v): v is string => Boolean(v && v.trim()));
+    const provincesPage = await this.taxonomy.listProvinces({ limit: 100 });
+    const provinces = provincesPage.items;
+
+    let matchedProvince: { code: string; name: string } | undefined;
+    for (const raw of provinceCandidates) {
+      const target = stripAdminPrefix(raw, PROVINCE_PREFIXES);
+      if (!target) continue;
+      const aliasTarget =
+        target === 'sai gon' || target === 'hcm' || target === 'ho chi minh city'
+          ? 'ho chi minh'
+          : target === 'thua thien hue'
+            ? 'hue'
+            : target;
+      matchedProvince = provinces.find(p => {
+        const pNorm = stripAdminPrefix(p.name, PROVINCE_PREFIXES);
+        return pNorm === aliasTarget || pNorm.includes(aliasTarget) || aliasTarget.includes(pNorm);
+      });
+      if (matchedProvince) break;
+    }
+
+    if (!matchedProvince) {
+      return {};
+    }
+
+    const wardCandidates = [
+      addr.suburb,
+      addr.quarter,
+      addr.city_district,
+      addr.village,
+      addr.town,
+      addr.hamlet,
+      addr.borough,
+      addr.municipality,
+    ].filter((v): v is string => Boolean(v && v.trim()));
+
+    let matchedWard: { code: string; name: string } | undefined;
+    if (wardCandidates.length > 0) {
+      const wardsPage = await this.taxonomy.listWards({
+        provinceCode: matchedProvince.code,
+        limit: 500,
+      });
+      const wards = wardsPage.items;
+      for (const raw of wardCandidates) {
+        const target = stripAdminPrefix(raw, WARD_PREFIXES);
+        if (!target) continue;
+        matchedWard =
+          wards.find(w => stripAdminPrefix(w.name, WARD_PREFIXES) === target) ??
+          wards.find(w => {
+            const wNorm = stripAdminPrefix(w.name, WARD_PREFIXES);
+            return wNorm.includes(target) || target.includes(wNorm);
+          });
+        if (matchedWard) break;
+      }
+    }
+
+    return {
+      provinceCode: matchedProvince.code,
+      provinceName: matchedProvince.name,
+      ...(matchedWard ? { wardCode: matchedWard.code, wardName: matchedWard.name } : {}),
+    };
+  }
+
+  async reverseGeocode(query: ReverseGeocodeQueryDto): Promise<GeocodedLocationResult> {
+    const base = (this.config.placeProviders?.osmNominatimUrl ?? 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
+    const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
+    const params = new URLSearchParams({
+      lat: String(query.lat),
+      lon: String(query.lng),
+      format: 'jsonv2',
+      addressdetails: '1',
+      'accept-language': 'vi',
+    });
+    let res: {
+      lat?: string;
+      lon?: string;
+      display_name?: string;
+      address?: NominatimAddress;
+      error?: string;
+    };
+    try {
+      res = await this.fetchJson(`${base}/reverse?${params.toString()}`, {
+        headers: { 'User-Agent': ua, Accept: 'application/json' },
+      });
+    } catch (err) {
+      if (err instanceof UpstreamError) {
+        throw new ApiException(err.status, err.code, err.message);
+      }
+      throw new ApiException(503, 'EXTERNAL_PROVIDER_UNAVAILABLE', 'Không thể tra cứu địa chỉ từ tọa độ.');
+    }
+
+    if (res.error) {
+      throw new ApiException(404, 'GEOCODE_NOT_FOUND', 'Không xác định được địa chỉ cho tọa độ này.');
+    }
+
+    const matched = await this.matchVnAdmin(res.address);
+    const line1 = extractStreetLine(res.address, res.display_name);
+    return {
+      location: { lat: query.lat, lng: query.lng },
+      ...(line1 ? { line1 } : {}),
+      ...matched,
+      ...(res.display_name ? { displayText: res.display_name.slice(0, 400) } : {}),
+    };
+  }
+
+  async forwardGeocode(query: ForwardGeocodeQueryDto): Promise<GeocodedLocationResult> {
+    if (!query.line1 && !query.provinceCode && !query.wardCode) {
+      throw new ApiException(
+        422,
+        'VALIDATION_ERROR',
+        'Vui lòng nhập số nhà/tên đường hoặc chọn tỉnh/phường để tìm tọa độ.',
+      );
+    }
+
+    let provinceName: string | undefined;
+    let wardName: string | undefined;
+    if (this.taxonomy && query.provinceCode) {
+      const provinces = (await this.taxonomy.listProvinces({ limit: 100 })).items;
+      provinceName = provinces.find(p => p.code === query.provinceCode)?.name;
+      if (query.wardCode) {
+        const wards = (
+          await this.taxonomy.listWards({ provinceCode: query.provinceCode, limit: 500 })
+        ).items;
+        wardName = wards.find(w => w.code === query.wardCode)?.name;
+      }
+    }
+
+    const base = (this.config.placeProviders?.osmNominatimUrl ?? 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
+    const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
+
+    const attempts = [
+      [query.line1, wardName, provinceName, 'Việt Nam'].filter(Boolean).join(', '),
+      query.line1 && provinceName ? [query.line1, provinceName, 'Việt Nam'].join(', ') : '',
+      wardName || provinceName ? [wardName, provinceName, 'Việt Nam'].filter(Boolean).join(', ') : '',
+    ].filter((q, idx, arr) => q.length > 0 && arr.indexOf(q) === idx);
+
+    type NominatimHit = {
+      lat: string;
+      lon: string;
+      display_name?: string;
+      address?: NominatimAddress;
+    };
+
+    let hit: NominatimHit | undefined;
+    for (const qText of attempts) {
+      const params = new URLSearchParams({
+        q: qText,
+        format: 'jsonv2',
+        addressdetails: '1',
+        countrycodes: 'vn',
+        limit: '1',
+        'accept-language': 'vi',
+      });
+      try {
+        const rows = await this.fetchJson<NominatimHit[]>(`${base}/search?${params.toString()}`, {
+          headers: { 'User-Agent': ua, Accept: 'application/json' },
+        });
+        if (Array.isArray(rows) && rows.length > 0 && Number.isFinite(Number(rows[0].lat))) {
+          hit = rows[0];
+          break;
+        }
+      } catch (err) {
+        if (err instanceof UpstreamError) {
+          throw new ApiException(err.status, err.code, err.message);
+        }
+        throw new ApiException(503, 'EXTERNAL_PROVIDER_UNAVAILABLE', 'Không thể tra cứu tọa độ từ địa chỉ.');
+      }
+    }
+
+    if (!hit) {
+      throw new ApiException(
+        404,
+        'GEOCODE_NOT_FOUND',
+        'Không tìm thấy tọa độ khớp với địa chỉ đã nhập. Thử kiểm tra tên đường hoặc chọn trên bản đồ.',
+      );
+    }
+
+    const matched = await this.matchVnAdmin(hit.address);
+    const resolvedLine1 = query.line1 || extractStreetLine(hit.address, hit.display_name);
+    return {
+      location: {
+        lat: Number(Number(hit.lat).toFixed(6)),
+        lng: Number(Number(hit.lon).toFixed(6)),
+      },
+      ...(resolvedLine1 ? { line1: resolvedLine1 } : {}),
+      provinceCode: query.provinceCode ?? matched.provinceCode,
+      provinceName: provinceName ?? matched.provinceName,
+      wardCode: query.wardCode ?? matched.wardCode,
+      wardName: wardName ?? matched.wardName,
+      ...(hit.display_name ? { displayText: hit.display_name.slice(0, 400) } : {}),
+    };
   }
 }

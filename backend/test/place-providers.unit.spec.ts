@@ -178,4 +178,71 @@ describe('PlaceProvidersService (mocked upstream HTTP)', () => {
     expect(page.items).toEqual([]);
     expect(new URL(fetchedUrls[0]).searchParams.get('q')).toBe('thư viện, Phường Ba Đình, Thành phố Hà Nội');
   });
+
+  it('reverse-geocodes coordinates to VN street/ward/province and forward-geocodes address back to coordinates', async () => {
+    const cfg = baseConfig();
+    const fakeTaxonomy = {
+      listProvinces: vi.fn(async () => ({
+        items: [{ id: 'vn-p-01', code: '01', name: 'Thành phố Hà Nội', active: true }],
+      })),
+      listWards: vi.fn(async () => ({
+        items: [{ id: 'vn-w-09640', code: '09640', name: 'Phường Tùng Thiện', active: true }],
+      })),
+    };
+    const svc = new PlaceProvidersService(
+      cfg,
+      new CandidateTokenService(cfg),
+      fakeTaxonomy as never,
+    );
+    svc.setFetcher(
+      vi.fn(async (url: string) => {
+        if (url.includes('/reverse?')) {
+          return new Response(
+            JSON.stringify({
+              display_name: 'Phố Thanh Vị, Phường Tùng Thiện, Hà Nội, Việt Nam',
+              address: {
+                road: 'Phố Thanh Vị',
+                city_district: 'Phường Tùng Thiện',
+                city: 'Hà Nội',
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify([
+            {
+              lat: '21.1151094',
+              lon: '105.4851044',
+              display_name: 'Phố Thanh Vị, Phường Tùng Thiện, Hà Nội, Việt Nam',
+              address: {
+                road: 'Phố Thanh Vị',
+                city_district: 'Phường Tùng Thiện',
+                city: 'Hà Nội',
+              },
+            },
+          ]),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const reversed = await svc.reverseGeocode({ lat: 21.1151094, lng: 105.4851044 });
+    expect(reversed).toMatchObject({
+      line1: 'Phố Thanh Vị',
+      provinceCode: '01',
+      provinceName: 'Thành phố Hà Nội',
+      wardCode: '09640',
+      wardName: 'Phường Tùng Thiện',
+    });
+
+    const geocoded = await svc.forwardGeocode({
+      line1: 'Phố Thanh Vị',
+      provinceCode: '01',
+      wardCode: '09640',
+    });
+    expect(geocoded.location).toEqual({ lat: 21.115109, lng: 105.485104 });
+    expect(geocoded.provinceCode).toBe('01');
+    expect(geocoded.wardCode).toBe('09640');
+  });
 });

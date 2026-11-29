@@ -109,3 +109,37 @@ export class DuplicateCheckDto {
   @Matches(OBJECT_ID, { message: 'excludePlaceId không hợp lệ.' })
   excludePlaceId?: string;
 }
+
+export class ReverseGeocodeQueryDto {
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  lat: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  lng: number;
+}
+
+export class ForwardGeocodeQueryDto {
+  @IsOptional()
+  @Transform(trimOptional)
+  @IsString()
+  @MaxLength(240)
+  line1?: string;
+
+  @IsOptional()
+  @Transform(trimOptional)
+  @IsString()
+  @MaxLength(24)
+  provinceCode?: string;
+
+  @IsOptional()
+  @Transform(trimOptional)
+  @IsString()
+  @MaxLength(24)
+  wardCode?: string;
+}
