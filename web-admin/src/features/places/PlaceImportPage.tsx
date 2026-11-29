@@ -31,8 +31,8 @@ import {
 type ProviderCode = 'OSM' | 'WIKIDATA' | 'GOOGLE_PLACES';
 
 type SearchParams = {
-  q: string;
-  category?: PlaceCategory;
+  q?: string;
+  category: PlaceCategory;
   province?: string;
   lat?: number;
   lng?: number;
@@ -96,9 +96,13 @@ function PlaceImportContent() {
 
   const onSearch = (event: React.FormEvent) => {
     event.preventDefault();
+    if (!category) {
+      setFormError('Vui lòng chọn gợi ý danh mục.');
+      return;
+    }
     const trimmed = q.trim();
-    if (trimmed.length < 2) {
-      setFormError('Vui lòng nhập từ khóa tìm kiếm tối thiểu 2 ký tự.');
+    if (trimmed.length > 0 && trimmed.length < 2) {
+      setFormError('Nếu nhập từ khóa tìm kiếm, vui lòng nhập tối thiểu 2 ký tự.');
       return;
     }
     if (providers.length === 0) {
@@ -115,8 +119,8 @@ function PlaceImportContent() {
 
     setFormError(undefined);
     setSubmitted({
-      q: trimmed,
-      category: category || undefined,
+      q: trimmed || undefined,
+      category,
       province: selectedProvince?.name,
       lat: center?.lat,
       lng: center?.lng,
@@ -142,19 +146,19 @@ function PlaceImportContent() {
       <Card>
         <form className="form" onSubmit={onSearch} noValidate>
           <div className="form-grid">
-            <TextField
-              label="Từ khóa tìm kiếm *"
-              placeholder="vd: Thư viện Khoa học Tổng hợp, Highlands Coffee…"
-              value={q}
-              onChange={e => setQ(e.target.value)}
-              maxLength={160}
-            />
             <SelectField
-              label="Gợi ý danh mục"
-              placeholder="Không giới hạn"
+              label="Gợi ý danh mục *"
+              placeholder="Chọn danh mục"
               value={category}
               onChange={e => setCategory(e.target.value as PlaceCategory | '')}
               options={PLACE_CATEGORY_OPTIONS}
+            />
+            <TextField
+              label="Từ khóa tìm kiếm (tùy chọn)"
+              placeholder="vd: Khoa học Tổng hợp, Highlands Coffee…"
+              value={q}
+              onChange={e => setQ(e.target.value)}
+              maxLength={160}
             />
             <SelectField
               label="Địa điểm thuộc (Tỉnh / Thành phố)"
@@ -185,8 +189,8 @@ function PlaceImportContent() {
 
       {!submitted && (
         <EmptyState
-          title="Nhập từ khóa để tìm ứng viên địa điểm"
-          description="Hệ thống truy vấn nguồn ngoài qua máy chủ backend, cấp token tạm có thời hạn và luôn gắn ghi chú bản quyền nguồn."
+          title="Chọn danh mục để tìm ứng viên địa điểm"
+          description="Chỉ cần chọn Gợi ý danh mục (có thể kèm Tỉnh/Thành phố hoặc từ khóa tùy chọn). Hệ thống truy vấn qua máy chủ backend và gắn ghi chú bản quyền nguồn."
         />
       )}
 

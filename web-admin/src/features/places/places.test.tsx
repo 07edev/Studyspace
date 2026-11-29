@@ -127,15 +127,22 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
 
     renderApp('/places/import');
     const user = userEvent.setup();
-    await user.type(await screen.findByLabelText(/Từ khóa tìm kiếm/i), 'Thư viện');
+    // Submitting without category shows required validation error
+    await user.click(await screen.findByRole('button', { name: 'Tìm ứng viên' }));
+    expect(screen.getByText('Vui lòng chọn gợi ý danh mục.')).toBeInTheDocument();
+
+    // Select category + province WITHOUT typing any search keyword
+    await user.selectOptions(screen.getByLabelText(/Gợi ý danh mục/i), 'LIBRARY');
     const provinceSelect = await screen.findByLabelText(/Địa điểm thuộc/i);
     await waitFor(() => expect(within(provinceSelect).getByText('Thành phố Hà Nội')).toBeInTheDocument());
     await user.selectOptions(provinceSelect, '01');
     await user.click(screen.getByRole('button', { name: 'Tìm ứng viên' }));
 
     expect(await screen.findByText('Thư viện Trung Tâm')).toBeInTheDocument();
+    expect(searchUrls[0]).toContain('category=LIBRARY');
     expect(searchUrls[0]).toContain('province=Th%C3%A0nh+ph%E1%BB%91+H%C3%A0+N%E1%BB%99i');
     expect(searchUrls[0]).toContain('lat=21.0285');
+    expect(searchUrls[0]).not.toContain('q=');
     await user.click(screen.getByRole('button', { name: 'Dùng dữ liệu này' }));
 
     // Now on ADM-09 prefilled with candidate data

@@ -19,6 +19,11 @@ import { AddressDto, GeoPointDto } from './admin-places.dto';
 
 const OBJECT_ID = /^[a-fA-F0-9]{24}$/;
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+const trimOptional = ({ value }: { value: unknown }) => {
+  if (typeof value !== 'string') return value;
+  const t = value.trim();
+  return t === '' ? undefined : t;
+};
 const toCsvUpper = ({ value }: { value: unknown }) => {
   if (Array.isArray(value)) {
     return value.flatMap(v => String(v).split(',')).map(s => s.trim().toUpperCase()).filter(Boolean);
@@ -33,11 +38,12 @@ export const EXTERNAL_PROVIDERS = ['OSM', 'WIKIDATA', 'GOOGLE_PLACES'] as const;
 export type ExternalProviderName = (typeof EXTERNAL_PROVIDERS)[number];
 
 export class PlaceCandidatesSearchQueryDto extends PageQuery {
-  @Transform(trim)
+  @IsOptional()
+  @Transform(trimOptional)
   @IsString()
   @MinLength(2)
   @MaxLength(160)
-  q: string;
+  q?: string;
 
   @IsOptional()
   @Transform(trim)

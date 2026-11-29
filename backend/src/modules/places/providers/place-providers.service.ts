@@ -23,6 +23,17 @@ export type RawCandidate = {
   storedFields: string[];
 };
 
+const CATEGORY_SEARCH_TERM: Record<PlaceCategory, string> = {
+  [PlaceCategory.CAFE]: 'quán cà phê',
+  [PlaceCategory.LIBRARY]: 'thư viện',
+  [PlaceCategory.COWORKING]: 'coworking space',
+  [PlaceCategory.STUDY_ROOM]: 'phòng học',
+  [PlaceCategory.OTHER]: 'không gian học tập',
+};
+
+const resolveBaseTerm = (query: PlaceCandidatesSearchQueryDto): string =>
+  query.q?.trim() || (query.category ? CATEGORY_SEARCH_TERM[query.category] : '');
+
 const guessCategory = (hint?: string): PlaceCategory | undefined => {
   const lower = (hint ?? '').toLowerCase();
   if (/library|thu vien|thư viện/.test(lower)) return PlaceCategory.LIBRARY;
@@ -92,7 +103,8 @@ export class PlaceProvidersService {
   async searchOsm(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
     const base = (this.config.placeProviders?.osmNominatimUrl ?? 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
-    const searchQ = query.province ? `${query.q}, ${query.province}` : query.q;
+    const baseTerm = resolveBaseTerm(query);
+    const searchQ = query.province ? `${baseTerm}, ${query.province}` : baseTerm;
     const params = new URLSearchParams({
       q: searchQ,
       format: 'jsonv2',
@@ -123,7 +135,7 @@ export class PlaceProvidersService {
       .filter(r => Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lon)))
       .map(r => {
         const osmId = `${r.osm_type ?? 'node'}/${r.osm_id ?? ''}`;
-        const name = (r.name || r.display_name?.split(',')[0] || query.q).slice(0, 160);
+        const name = (r.name || r.display_name?.split(',')[0] || baseTerm).slice(0, 160);
         return {
           provider: PlaceOrigin.OSM,
           providerPlaceId: osmId,
@@ -141,7 +153,8 @@ export class PlaceProvidersService {
   async searchWikidata(query: PlaceCandidatesSearchQueryDto): Promise<RawCandidate[]> {
     const api = this.config.placeProviders?.wikidataApiUrl ?? 'https://www.wikidata.org/w/api.php';
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
-    const searchTerm = query.province ? `${query.q} ${query.province}` : query.q;
+    const baseTerm = resolveBaseTerm(query);
+    const searchTerm = query.province ? `${baseTerm} ${query.province}` : baseTerm;
     const searchParams = new URLSearchParams({
       action: 'wbsearchentities',
       search: searchTerm,
@@ -202,6 +215,7 @@ export class PlaceProvidersService {
     if (!apiKey) {
       return [];
     }
+    const baseTerm = resolveBaseTerm(query);
     const res = await this.fetchJson<{
       places?: {
         id: string;
@@ -220,7 +234,7 @@ export class PlaceProvidersService {
           'places.id,places.displayName,places.formattedAddress,places.location,places.googleMapsUri,places.primaryType',
       },
       body: JSON.stringify({
-        textQuery: query.province ? `${query.q}, ${query.province}` : query.q,
+        textQuery: query.province ? `${baseTerm}, ${query.province}` : baseTerm,
         languageCode: 'vi',
         regionCode: 'VN',
         maxResultCount: 10,
@@ -243,7 +257,7 @@ export class PlaceProvidersService {
       .map(p => ({
         provider: PlaceOrigin.GOOGLE_PLACES,
         providerPlaceId: p.id,
-        name: (p.displayName?.text ?? query.q).slice(0, 160),
+        name: (p.displayName?.text ?? baseTerm).slice(0, 160),
         addressText: p.formattedAddress?.slice(0, 400),
         location: { lat: p.location!.latitude, lng: p.location!.longitude },
         category: query.category ?? guessCategory(`${p.primaryType ?? ''} ${p.displayName?.text ?? ''}`),
@@ -254,6 +268,14 @@ export class PlaceProvidersService {
   }
 
   async searchCandidates(query: PlaceCandidatesSearchQueryDto) {
+    if (!resolveBaseTerm(query)) {
+      throw new ApiException(
+        422,
+        'VALIDATION_ERROR',
+        'Vui lòng chọn gợi ý danh mục hoặc nhập từ khóa tìm kiếm.',
+        [{ field: 'category', rule: 'required', message: 'Cần chọn gợi ý danh mục.' }],
+      );
+    }
     const { page, limit, skip } = pageParams(query);
     const hasGoogle = Boolean(this.config.placeProviders?.googlePlacesApiKey);
     const requested: ExternalProviderName[] =

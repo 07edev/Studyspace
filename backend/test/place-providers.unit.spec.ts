@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/config/configuration';
-import { PlaceOrigin } from '../src/modules/places/place.enums';
+import { PlaceCategory, PlaceOrigin } from '../src/modules/places/place.enums';
 import { CandidateTokenService } from '../src/modules/places/providers/candidate-token.service';
 import { nameSimilarityScore } from '../src/modules/places/providers/duplicate-check.service';
 import { PlaceProvidersService } from '../src/modules/places/providers/place-providers.service';
@@ -152,5 +152,29 @@ describe('PlaceProvidersService (mocked upstream HTTP)', () => {
     ).rejects.toMatchObject({
       code: 'EXTERNAL_PROVIDER_UNAVAILABLE',
     });
+  });
+
+  it('supports searching by category + province without q and rejects when both q and category are absent', async () => {
+    const cfg = baseConfig();
+    const svc = new PlaceProvidersService(cfg, new CandidateTokenService(cfg));
+    const fetchedUrls: string[] = [];
+    svc.setFetcher(
+      vi.fn(async (url: string) => {
+        fetchedUrls.push(url);
+        return new Response(JSON.stringify([]), { status: 200 });
+      }),
+    );
+
+    await expect(svc.searchCandidates({ providers: ['OSM'] })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+
+    const page = await svc.searchCandidates({
+      category: PlaceCategory.LIBRARY,
+      province: 'Thành phố Hà Nội',
+      providers: ['OSM'],
+    });
+    expect(page.items).toEqual([]);
+    expect(new URL(fetchedUrls[0]).searchParams.get('q')).toBe('thư viện, Thành phố Hà Nội');
   });
 });
