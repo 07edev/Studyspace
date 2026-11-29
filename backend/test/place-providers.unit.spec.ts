@@ -135,6 +135,12 @@ describe('Normalization, VN aliases, branch-safe dedup & verified-field protecti
       subcategory: 'Không gian tự học',
     });
     expect(classifyStudyPlace({ name: 'Bệnh viện Bạch Mai' })).toBeNull();
+    expect(
+      classifyStudyPlace({
+        name: 'trụ sở làm việc các sở, ban, ngành tỉnh Cao Bằng',
+        office: 'coworking',
+      }),
+    ).toBeNull();
   });
 
   it('parses OSM opening_hours strings into OpeningDayDoc[] including overnight', () => {
@@ -723,5 +729,59 @@ describe('PlaceProvidersService (multi-provider resilience, failover, 403/429/ti
     expect(items).toHaveLength(2); // Both branches preserved!
     expect(items[0].phone).toBe('+842812345678'); // Enriched from Geoapify!
     expect(items[0].amenities).toEqual(['WIFI', 'AIR_CONDITIONER']);
+  });
+
+  it('silently skips Goong with zero HTTP requests or errors when GOONG_API_KEY is empty', async () => {
+    const cfg = baseConfig({
+      placeProviders: {
+        ...baseConfig().placeProviders!,
+        goongApiKey: '   ',
+        geoapifyApiKey: 'fake-geoapify-key',
+      },
+    });
+    const svc = new PlaceProvidersService(cfg, new CandidateTokenService(cfg));
+    const calledUrls: string[] = [];
+    svc.setFetcher(
+      vi.fn(async (url: string) => {
+        calledUrls.push(url);
+        if (url.startsWith('https://api.geoapify.com')) {
+          return new Response(
+            JSON.stringify({
+              features: [
+                {
+                  properties: {
+                    place_id: 'geo-hn-1',
+                    name: 'Highlands Coffee Lê Thạch',
+                    formatted: '8a Lê Thạch, Hoàn Kiếm, Hà Nội',
+                    lat: 21.0281,
+                    lon: 105.8551,
+                    categories: ['catering.cafe'],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ elements: [], features: [], search: [] }), { status: 200 });
+      }),
+    );
+
+    const directGoong = await svc.searchGoong({ q: 'cafe' });
+    expect(directGoong).toEqual([]);
+
+    const res = await svc.searchCandidates({
+      provinceCode: '01',
+      providers: ['GEOAPIFY', 'GOONG'],
+    });
+    expect(res.items).toHaveLength(1);
+    expect(calledUrls.some(u => u.includes('goong.io'))).toBe(false);
+
+    const health = svc.getProvidersHealth();
+    expect(health.find(h => h.provider === 'GOONG')).toMatchObject({
+      configured: false,
+      status: 'UNCONFIGURED',
+      failureCount: 0,
+    });
   });
 });

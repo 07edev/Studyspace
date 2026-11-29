@@ -439,9 +439,11 @@ function PlaceImportContent() {
                 </Button>
               </div>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                {ALL_PROVIDERS.map(code => {
+                {ALL_PROVIDERS.filter(code => {
                   const info = healthItems.find(h => h.provider === code);
-                  const configured = info ? info.configured : true;
+                  return !info || info.configured;
+                }).map(code => {
+                  const info = healthItems.find(h => h.provider === code);
                   const status = info?.status ?? 'HEALTHY';
                   const checked = selectedProviders.includes(code);
                   return (
@@ -454,14 +456,12 @@ function PlaceImportContent() {
                         padding: '4px 8px',
                         border: '1px solid var(--border, #e2e8f0)',
                         borderRadius: 8,
-                        opacity: configured ? 1 : 0.6,
                       }}
                       title={info?.diagnosticHint || info?.lastError || info?.licenseNotice}
                     >
                       <Checkbox
                         label={PROVIDER_ENGINE_LABEL[code]}
                         checked={checked}
-                        disabled={!configured}
                         onChange={() => toggleProvider(code)}
                       />
                       <Badge tone={PROVIDER_HEALTH_TONE[status]}>
@@ -472,6 +472,16 @@ function PlaceImportContent() {
                   );
                 })}
               </div>
+              {healthItems.some(h => !h.configured) && (
+                <div style={{ marginTop: 6, fontSize: 12 }} className="muted">
+                  Nguồn tùy chọn chưa cấu hình API key (tự động bỏ qua):{' '}
+                  {healthItems
+                    .filter(h => !h.configured)
+                    .map(h => h.label)
+                    .join(', ')}
+                  {' '}— bổ sung key vào <code>backend/.env</code> để kích hoạt lại.
+                </div>
+              )}
               {diagnosticWarnings.length > 0 && (
                 <div style={{ marginTop: 8, fontSize: 12 }} className="muted">
                   {diagnosticWarnings.map(w => (

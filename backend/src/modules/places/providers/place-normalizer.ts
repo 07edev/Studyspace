@@ -236,8 +236,11 @@ export function extractAmenitiesFromTags(tags: Record<string, string | undefined
   return [...out];
 }
 
+const HARD_EXCLUDE_VENUES =
+  /\b(tru so lam viec|tru so|ubnd|uy ban nhan dan|so ban nganh|toa an|vien kiem sat|chi cuc|bo chi huy|cong an|benh vien|hospital|phong kham|nha thuoc|cay xang)\b/;
+
 const NON_STUDY_EXCLUDE =
-  /\b(hospital|benh vien|clinic|phong kham|pharmacy|nha thuoc|gas station|cay xang|fuel|hotel|khach san|motel|nha nghi|supermarket|sieu thi|bank|ngan hang|atm|police|cong an|karaoke|bar|pub|nightclub|beer club|quan nhau|bia hoi|lau nuong|tru so|ubnd|uy ban nhan dan|so ban nganh|toa an|vien kiem sat|chi cuc|bo chi huy)\b/;
+  /\b(clinic|pharmacy|gas station|fuel|hotel|khach san|motel|nha nghi|supermarket|sieu thi|bank|ngan hang|atm|police|karaoke|bar|pub|nightclub|beer club|quan nhau|bia hoi|lau nuong)\b/;
 
 /** Classifies raw external metadata into StudySpace category + subcategory; returns null if irrelevant for study. */
 export function classifyStudyPlace(input: {
@@ -260,10 +263,16 @@ export function classifyStudyPlace(input: {
     input.description ?? '',
   ].join(' ');
   const norm = normalizeSearchText(joined);
+  const nameNorm = normalizeSearchText(input.name ?? '');
   const amenity = (input.amenity ?? '').toLowerCase();
   const office = (input.office ?? '').toLowerCase();
   const shop = (input.shop ?? '').toLowerCase();
   const cuisine = (input.cuisine ?? '').toLowerCase();
+
+  // Always exclude government offices, police, courts, hospitals even if mis-tagged upstream in OSM
+  if (HARD_EXCLUDE_VENUES.test(nameNorm)) {
+    return null;
+  }
 
   // Exclude clearly non-study venues unless explicitly tagged as study/library/coworking
   if (
@@ -464,7 +473,7 @@ export function evaluateDuplicatePair(
   return { same: false, reason: 'DISTINCT', distanceMeters, similarityScore };
 }
 
-/** Deduplicates candidates across providers in-memory while enriching missing fields from merged matches. */
+/** Deduplicates candidates across providers using a fast spatial grid while enriching missing fields from merged matches. */
 export function deduplicateAndEnrichCandidates(
   groups: NormalizedExternalPlace[][],
 ): { items: NormalizedExternalPlace[]; duplicatesCollapsed: number } {
@@ -478,19 +487,47 @@ export function deduplicateAndEnrichCandidates(
   }
 
   const kept: NormalizedExternalPlace[] = [];
+  const byExternalId = new Map<string, NormalizedExternalPlace>();
+  const spatialGrid = new Map<string, NormalizedExternalPlace[]>();
+  const cellKey = (lat: number, lng: number) => `${Math.floor(lat * 200)}:${Math.floor(lng * 200)}`;
   let duplicatesCollapsed = 0;
 
   for (const candidate of interleaved) {
     if (!candidate.name || !isInVietnamBounds(candidate.location.lat, candidate.location.lng)) {
       continue;
     }
-    const existing = kept.find(item => evaluateDuplicatePair(candidate, item).same);
+
+    const extKey = `${candidate.provider}:${candidate.providerPlaceId}`;
+    let existing = byExternalId.get(extKey);
+
+    if (!existing) {
+      const cLat = Math.floor(candidate.location.lat * 200);
+      const cLng = Math.floor(candidate.location.lng * 200);
+      outer: for (let dLat = -1; dLat <= 1; dLat += 1) {
+        for (let dLng = -1; dLng <= 1; dLng += 1) {
+          const bucket = spatialGrid.get(`${cLat + dLat}:${cLng + dLng}`);
+          if (!bucket) continue;
+          for (const item of bucket) {
+            if (evaluateDuplicatePair(candidate, item).same) {
+              existing = item;
+              break outer;
+            }
+          }
+        }
+      }
+    }
+
     if (!existing) {
       kept.push(candidate);
+      byExternalId.set(extKey, candidate);
+      const key = cellKey(candidate.location.lat, candidate.location.lng);
+      const bucket = spatialGrid.get(key);
+      if (bucket) bucket.push(candidate);
+      else spatialGrid.set(key, [candidate]);
       continue;
     }
+
     duplicatesCollapsed += 1;
-    // Enrich missing fields on existing candidate from higher/complementary source (never overwrite non-empty Google-restricted data into OSM)
     if (!existing.addressText && candidate.addressText) {
       existing.addressText = candidate.addressText;
       existing.addressLine1 = existing.addressLine1 ?? candidate.addressLine1;
@@ -510,6 +547,9 @@ export function deduplicateAndEnrichCandidates(
     }
     if (!existing.subcategory && candidate.subcategory) {
       existing.subcategory = candidate.subcategory;
+    }
+    if (!existing.wikidataId && candidate.wikidataId) {
+      existing.wikidataId = candidate.wikidataId;
     }
     if (candidate.amenities.length > 0 && candidate.bulkImportAllowed) {
       existing.amenities = [...new Set([...existing.amenities, ...candidate.amenities])];
