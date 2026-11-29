@@ -34,6 +34,9 @@ const CATEGORY_SEARCH_TERM: Record<PlaceCategory, string> = {
 const resolveBaseTerm = (query: PlaceCandidatesSearchQueryDto): string =>
   query.q?.trim() || (query.category ? CATEGORY_SEARCH_TERM[query.category] : '');
 
+const resolveAreaSuffix = (query: PlaceCandidatesSearchQueryDto): string =>
+  [query.ward?.trim(), query.province?.trim()].filter(Boolean).join(', ');
+
 const guessCategory = (hint?: string): PlaceCategory | undefined => {
   const lower = (hint ?? '').toLowerCase();
   if (/library|thu vien|thư viện/.test(lower)) return PlaceCategory.LIBRARY;
@@ -104,7 +107,8 @@ export class PlaceProvidersService {
     const base = (this.config.placeProviders?.osmNominatimUrl ?? 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
     const baseTerm = resolveBaseTerm(query);
-    const searchQ = query.province ? `${baseTerm}, ${query.province}` : baseTerm;
+    const areaSuffix = resolveAreaSuffix(query);
+    const searchQ = areaSuffix ? `${baseTerm}, ${areaSuffix}` : baseTerm;
     const params = new URLSearchParams({
       q: searchQ,
       format: 'jsonv2',
@@ -154,7 +158,8 @@ export class PlaceProvidersService {
     const api = this.config.placeProviders?.wikidataApiUrl ?? 'https://www.wikidata.org/w/api.php';
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
     const baseTerm = resolveBaseTerm(query);
-    const searchTerm = query.province ? `${baseTerm} ${query.province}` : baseTerm;
+    const areaSuffix = resolveAreaSuffix(query);
+    const searchTerm = areaSuffix ? `${baseTerm} ${areaSuffix}` : baseTerm;
     const searchParams = new URLSearchParams({
       action: 'wbsearchentities',
       search: searchTerm,
@@ -234,7 +239,10 @@ export class PlaceProvidersService {
           'places.id,places.displayName,places.formattedAddress,places.location,places.googleMapsUri,places.primaryType',
       },
       body: JSON.stringify({
-        textQuery: query.province ? `${baseTerm}, ${query.province}` : baseTerm,
+        textQuery: (() => {
+          const area = resolveAreaSuffix(query);
+          return area ? `${baseTerm}, ${area}` : baseTerm;
+        })(),
         languageCode: 'vi',
         regionCode: 'VN',
         maxResultCount: 10,

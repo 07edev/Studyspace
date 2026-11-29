@@ -34,6 +34,7 @@ type SearchParams = {
   q?: string;
   category: PlaceCategory;
   province?: string;
+  ward?: string;
   lat?: number;
   lng?: number;
   radiusMeters?: number;
@@ -41,7 +42,7 @@ type SearchParams = {
 };
 
 // ADM-08 - Tim & nhap dia diem tu nguon API ngoai (OSM / Wikidata / Google Places tuy chon)
-// + chon Tinh/Thanh pho Viet Nam tu API dia gioi + A15 kiem tra trung + A17 xem truoc ban do ung vien
+// + chon Tinh/Thanh pho & Phuong/Xa Viet Nam tu API v2 + A15 kiem tra trung + A17 xem truoc ban do
 export function PlaceImportPage() {
   return (
     <PermissionGate access={{ module: 'PLACES', action: 'CREATE' }} fallback={<ForbiddenPage />}>
@@ -55,6 +56,7 @@ function PlaceImportContent() {
   const [q, setQ] = useState('');
   const [category, setCategory] = useState<PlaceCategory | ''>('');
   const [provinceCode, setProvinceCode] = useState('');
+  const [wardCode, setWardCode] = useState('');
   const [radiusText, setRadiusText] = useState('5000');
   const [providers, setProviders] = useState<ProviderCode[]>(['OSM', 'WIKIDATA']);
   const [formError, setFormError] = useState<string>();
@@ -67,8 +69,16 @@ function PlaceImportContent() {
     '/locations/provinces',
     { query: { limit: 100 } },
   );
+  const wardsQuery = useApiQuery<Page<TaxonomyItem>>(
+    queryKeys.taxonomies.wards(provinceCode),
+    '/locations/wards',
+    { enabled: provinceCode !== '', query: { provinceCode, limit: 500 } },
+  );
+
   const provinces = provincesQuery.data?.items ?? [];
+  const wards = wardsQuery.data?.items ?? [];
   const provinceOptions = provinces.map(p => ({ value: p.code, label: p.name }));
+  const wardOptions = wards.map(w => ({ value: w.code, label: w.name }));
 
   const query = useApiQuery<Page<PlaceCandidate>>(
     queryKeys.places.candidates(submitted ?? {}),
@@ -80,6 +90,7 @@ function PlaceImportContent() {
             q: submitted.q,
             category: submitted.category,
             province: submitted.province,
+            ward: submitted.ward,
             lat: submitted.lat,
             lng: submitted.lng,
             radiusMeters: submitted.radiusMeters,
@@ -115,6 +126,7 @@ function PlaceImportContent() {
       return;
     }
     const selectedProvince = provinces.find(p => p.code === provinceCode);
+    const selectedWard = wards.find(w => w.code === wardCode);
     const center = provinceCode ? VN_PROVINCE_CENTERS[provinceCode] : undefined;
 
     setFormError(undefined);
@@ -122,6 +134,7 @@ function PlaceImportContent() {
       q: trimmed || undefined,
       category,
       province: selectedProvince?.name,
+      ward: selectedWard?.name,
       lat: center?.lat,
       lng: center?.lng,
       radiusMeters,
@@ -131,7 +144,11 @@ function PlaceImportContent() {
 
   const useCandidate = (c: PlaceCandidate) => {
     navigate('/places/new', {
-      state: { candidate: c, provinceCode: provinceCode || undefined },
+      state: {
+        candidate: c,
+        provinceCode: provinceCode || undefined,
+        wardCode: wardCode || undefined,
+      },
     });
   };
 
@@ -161,11 +178,28 @@ function PlaceImportContent() {
               maxLength={160}
             />
             <SelectField
-              label="Địa điểm thuộc (Tỉnh / Thành phố)"
-              placeholder={provincesQuery.isPending ? 'Đang tải danh sách tỉnh thành…' : 'Toàn quốc (không giới hạn)'}
+              label="Tỉnh / Thành phố"
+              placeholder={provincesQuery.isPending ? 'Đang tải tỉnh/thành…' : 'Toàn quốc'}
               value={provinceCode}
-              onChange={e => setProvinceCode(e.target.value)}
+              onChange={e => {
+                setProvinceCode(e.target.value);
+                setWardCode('');
+              }}
               options={provinceOptions}
+            />
+            <SelectField
+              label="Phường / Xã"
+              placeholder={
+                !provinceCode
+                  ? 'Chọn tỉnh/thành trước'
+                  : wardsQuery.isPending
+                    ? 'Đang tải phường/xã…'
+                    : 'Tất cả phường/xã'
+              }
+              value={wardCode}
+              onChange={e => setWardCode(e.target.value)}
+              options={wardOptions}
+              disabled={!provinceCode || wardsQuery.isPending}
             />
             <TextField
               label="Bán kính (mét)"
@@ -190,7 +224,7 @@ function PlaceImportContent() {
       {!submitted && (
         <EmptyState
           title="Chọn danh mục để tìm ứng viên địa điểm"
-          description="Chỉ cần chọn Gợi ý danh mục (có thể kèm Tỉnh/Thành phố hoặc từ khóa tùy chọn). Hệ thống truy vấn qua máy chủ backend và gắn ghi chú bản quyền nguồn."
+          description="Chọn Gợi ý danh mục (kèm Tỉnh/Thành phố, Phường/Xã hoặc từ khóa tùy chọn). Hệ thống truy vấn qua máy chủ backend và gắn ghi chú bản quyền nguồn."
         />
       )}
 
@@ -200,7 +234,7 @@ function PlaceImportContent() {
         query.data.items.length === 0 ? (
           <EmptyState
             title="Không tìm thấy ứng viên nào"
-            description="Thử từ khóa khác, chọn tỉnh/thành phố khác hoặc mở rộng danh sách nguồn dữ liệu."
+            description="Thử từ khóa khác, chọn tỉnh/phường khác hoặc mở rộng danh sách nguồn dữ liệu."
           />
         ) : (
           <div className="table-wrap">

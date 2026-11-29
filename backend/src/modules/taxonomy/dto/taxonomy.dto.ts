@@ -1,5 +1,5 @@
-import { Transform } from 'class-transformer';
-import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { PageQuery } from '../../../common/utils/page';
 
 const OBJECT_ID = /^[a-fA-F0-9]{24}$/;
@@ -21,7 +21,28 @@ export class MajorsQuery extends TaxonomySearchQuery {
   universityId?: string;
 }
 
-export class WardsQuery extends TaxonomySearchQuery {
+export class WardsQuery {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  page?: number;
+
+  // Vietnam v2 provinces (e.g. Hanoi 126 wards, HCMC 168 wards) can exceed the default 100-row cap.
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  limit?: number;
+
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(120)
+  q?: string;
+
   @IsOptional()
   @Transform(trim)
   @IsString()

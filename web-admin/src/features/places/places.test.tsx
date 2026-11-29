@@ -43,7 +43,13 @@ const baseTaxonomyMocks = () => ({
         { id: 'p79', code: '79', name: 'Thành phố Hồ Chí Minh', active: true },
       ]),
     ),
-  'GET /locations/wards': () => ok(page([{ id: 'w1', code: '26734', name: 'Phường Bến Nghé', parentId: 'p79', active: true }])),
+  'GET /locations/wards': (url: URL) => {
+    const code = url.searchParams.get('provinceCode');
+    if (code === '01') {
+      return ok(page([{ id: 'w00004', code: '00004', name: 'Phường Ba Đình', parentId: 'p01', active: true }]));
+    }
+    return ok(page([{ id: 'w1', code: '26734', name: 'Phường Bến Nghé', parentId: 'p79', active: true }]));
+  },
   'GET /taxonomies/amenities': () => ok(page([{ id: 'a1', code: 'WIFI', name: 'Wi-Fi mạnh', active: true }])),
 });
 
@@ -131,16 +137,20 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     await user.click(await screen.findByRole('button', { name: 'Tìm ứng viên' }));
     expect(screen.getByText('Vui lòng chọn gợi ý danh mục.')).toBeInTheDocument();
 
-    // Select category + province WITHOUT typing any search keyword
+    // Select category + province + ward WITHOUT typing any search keyword
     await user.selectOptions(screen.getByLabelText(/Gợi ý danh mục/i), 'LIBRARY');
-    const provinceSelect = await screen.findByLabelText(/Địa điểm thuộc/i);
+    const provinceSelect = await screen.findByLabelText(/^Tỉnh \/ Thành phố$/i);
     await waitFor(() => expect(within(provinceSelect).getByText('Thành phố Hà Nội')).toBeInTheDocument());
     await user.selectOptions(provinceSelect, '01');
+    const wardSelect = await screen.findByLabelText(/^Phường \/ Xã$/i);
+    await waitFor(() => expect(within(wardSelect).getByText('Phường Ba Đình')).toBeInTheDocument());
+    await user.selectOptions(wardSelect, '00004');
     await user.click(screen.getByRole('button', { name: 'Tìm ứng viên' }));
 
     expect(await screen.findByText('Thư viện Trung Tâm')).toBeInTheDocument();
     expect(searchUrls[0]).toContain('category=LIBRARY');
     expect(searchUrls[0]).toContain('province=Th%C3%A0nh+ph%E1%BB%91+H%C3%A0+N%E1%BB%99i');
+    expect(searchUrls[0]).toContain('ward=Ph%C6%B0%E1%BB%9Dng+Ba+%C4%90%C3%ACnh');
     expect(searchUrls[0]).toContain('lat=21.0285');
     expect(searchUrls[0]).not.toContain('q=');
     await user.click(screen.getByRole('button', { name: 'Dùng dữ liệu này' }));

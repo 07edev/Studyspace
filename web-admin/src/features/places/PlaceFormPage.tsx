@@ -85,14 +85,18 @@ type FormState = {
 const DEFAULT_LAT = 10.7769;
 const DEFAULT_LNG = 106.7009;
 
-function initialForm(candidate?: PlaceCandidate, initialProvinceCode?: string): FormState {
+function initialForm(
+  candidate?: PlaceCandidate,
+  initialProvinceCode?: string,
+  initialWardCode?: string,
+): FormState {
   return {
     name: candidate?.name ?? '',
     category: candidate?.category ?? 'CAFE',
     description: '',
     line1: candidate?.addressText ?? '',
     provinceCode: initialProvinceCode || '79',
-    wardCode: '',
+    wardCode: initialWardCode || '',
     displayText: candidate?.addressText ?? '',
     lat: String(candidate?.location.lat ?? DEFAULT_LAT),
     lng: String(candidate?.location.lng ?? DEFAULT_LNG),
@@ -171,7 +175,11 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
   const queryClient = useQueryClient();
   const submit = useSubmit();
 
-  const navState = location.state as { candidate?: PlaceCandidate; provinceCode?: string } | null;
+  const navState = location.state as {
+    candidate?: PlaceCandidate;
+    provinceCode?: string;
+    wardCode?: string;
+  } | null;
   const candidate = navState?.candidate;
   const existingQuery = useApiQuery<Place>(
     queryKeys.places.detail(placeId ?? ''),
@@ -179,8 +187,12 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
     { enabled: isEdit },
   );
 
-  const [form, setForm] = useState<FormState>(() => initialForm(candidate, navState?.provinceCode));
-  const [baseline, setBaseline] = useState<FormState>(() => initialForm(candidate, navState?.provinceCode));
+  const [form, setForm] = useState<FormState>(() =>
+    initialForm(candidate, navState?.provinceCode, navState?.wardCode),
+  );
+  const [baseline, setBaseline] = useState<FormState>(() =>
+    initialForm(candidate, navState?.provinceCode, navState?.wardCode),
+  );
   const [hydratedId, setHydratedId] = useState<string>();
   const [subModal, setSubModal] = useState<SubModal>();
   const [localError, setLocalError] = useState<string>();
@@ -202,7 +214,7 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
   const wardsQuery = useApiQuery<Page<TaxonomyItem>>(
     queryKeys.taxonomies.wards(form.provinceCode),
     '/locations/wards',
-    { enabled: form.provinceCode !== '', query: { provinceCode: form.provinceCode, limit: 100 } },
+    { enabled: form.provinceCode !== '', query: { provinceCode: form.provinceCode, limit: 500 } },
   );
   const amenitiesQuery = useApiQuery<Page<TaxonomyItem>>(
     queryKeys.taxonomies.amenities,

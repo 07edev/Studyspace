@@ -172,9 +172,10 @@ describe('PlaceProvidersService (mocked upstream HTTP)', () => {
     const page = await svc.searchCandidates({
       category: PlaceCategory.LIBRARY,
       province: 'Thành phố Hà Nội',
+      ward: 'Phường Ba Đình',
       providers: ['OSM'],
     });
     expect(page.items).toEqual([]);
-    expect(new URL(fetchedUrls[0]).searchParams.get('q')).toBe('thư viện, Thành phố Hà Nội');
+    expect(new URL(fetchedUrls[0]).searchParams.get('q')).toBe('thư viện, Phường Ba Đình, Thành phố Hà Nội');
   });
 });
