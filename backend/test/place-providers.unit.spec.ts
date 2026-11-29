@@ -784,4 +784,68 @@ describe('PlaceProvidersService (multi-provider resilience, failover, 403/429/ti
       failureCount: 0,
     });
   });
+
+  it('re-centers search on selected ward and filters out venues from distant wards', async () => {
+    const cfg = baseConfig({
+      placeProviders: {
+        ...baseConfig().placeProviders!,
+        geoapifyApiKey: 'fake-geoapify-key',
+      },
+    });
+    const svc = new PlaceProvidersService(cfg, new CandidateTokenService(cfg));
+    const calledUrls: string[] = [];
+    svc.setFetcher(
+      vi.fn(async (url: string) => {
+        calledUrls.push(url);
+        if (url.startsWith('https://api.geoapify.com')) {
+          return new Response(
+            JSON.stringify({
+              features: [
+                {
+                  properties: {
+                    place_id: 'hd-1',
+                    name: 'Cafe Quang Trung Hà Đông',
+                    formatted: '12 Quang Trung, Phường Hà Đông, Thành phố Hà Nội',
+                    lat: 20.9715,
+                    lon: 105.7785,
+                    categories: ['catering.cafe'],
+                  },
+                },
+                {
+                  properties: {
+                    place_id: 'hk-far',
+                    name: 'Cafe Hoàn Kiếm Xa',
+                    formatted: '8a Lê Thạch, Phường Hoàn Kiếm, Thành phố Hà Nội',
+                    lat: 21.0281,
+                    lon: 105.8551, // ~10 km away from Ha Dong!
+                    categories: ['catering.cafe'],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ elements: [], features: [], search: [] }), { status: 200 });
+      }),
+    );
+
+    const res = await svc.searchCandidates({
+      category: PlaceCategory.CAFE,
+      provinceCode: '01',
+      province: 'Thành phố Hà Nội',
+      wardCode: '09556',
+      ward: 'Phường Hà Đông',
+      // Caller sent Hanoi province center (Hoan Kiem), backend must re-center on Ha Dong!
+      lat: 21.0285,
+      lng: 105.8542,
+      radiusMeters: 5000,
+      providers: ['GEOAPIFY'],
+    });
+
+    expect(calledUrls[0]).toContain('circle%3A105.7788%2C20.9718%2C5000');
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0].name).toBe('Cafe Quang Trung Hà Đông');
+    expect(res.items[0].wardCode).toBe('09556');
+  });
 });

@@ -154,6 +154,10 @@ export class PlaceProvidersService {
   private customFetcher = false;
   private readonly breaker = new ProviderCircuitBreaker(3, 60_000);
   private readonly cache: ComplianceCache<NormalizedExternalPlace[]>;
+  private readonly wardGeoCache = new Map<
+    string,
+    { lat: number; lng: number; bbox?: [number, number, number, number]; expiresAt: number }
+  >();
   private preferredOverpassIdx = 0;
 
   constructor(
@@ -174,8 +178,74 @@ export class PlaceProvidersService {
     this.fetcher = fn;
     this.customFetcher = true;
     this.cache.clear();
+    this.wardGeoCache.clear();
     this.breaker.reset();
     this.preferredOverpassIdx = 0;
+  }
+
+  /** Resolves exact center coordinates & bounding box for a selected VN ward (cached 24h in memory). */
+  private async resolveWardGeo(
+    ward: string,
+    province?: string,
+  ): Promise<{ lat: number; lng: number; bbox?: [number, number, number, number] } | undefined> {
+    const key = normalizeSearchText(`${ward}|${province ?? ''}`);
+    if (!key) return undefined;
+    const cached = this.wardGeoCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      return { lat: cached.lat, lng: cached.lng, bbox: cached.bbox };
+    }
+
+    const legacy = findLegacyAreaInQuery(ward);
+    if (!this.shouldThrottleLive()) {
+      return legacy ? { lat: legacy.lat, lng: legacy.lng } : undefined;
+    }
+
+    try {
+      const base = (this.config.placeProviders?.osmNominatimUrl ?? 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
+      const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
+      const qText = [ward.trim(), province?.trim(), 'Việt Nam'].filter(Boolean).join(', ');
+      const params = new URLSearchParams({
+        q: qText,
+        format: 'jsonv2',
+        countrycodes: 'vn',
+        limit: '1',
+      });
+      const rows = await this.fetchJson<
+        { lat: string; lon: string; boundingbox?: [string, string, string, string] }[]
+      >('OSM', `${base}/search?${params.toString()}`, {
+        headers: { 'User-Agent': ua, Accept: 'application/json' },
+      }, 4500);
+
+      const first = Array.isArray(rows) ? rows[0] : undefined;
+      if (first && Number.isFinite(Number(first.lat)) && Number.isFinite(Number(first.lon))) {
+        const lat = Number(first.lat);
+        const lng = Number(first.lon);
+        const bb = first.boundingbox;
+        const bbox: [number, number, number, number] | undefined =
+          bb && bb.length === 4 && bb.every(v => Number.isFinite(Number(v)))
+            ? [Number(bb[0]), Number(bb[1]), Number(bb[2]), Number(bb[3])]
+            : undefined;
+        this.wardGeoCache.set(key, {
+          lat,
+          lng,
+          bbox,
+          expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+        });
+        return { lat, lng, bbox };
+      }
+    } catch {
+      // Fall back cleanly to legacy center lookup if Nominatim is temporarily busy
+    }
+
+    if (legacy) {
+      this.wardGeoCache.set(key, {
+        lat: legacy.lat,
+        lng: legacy.lng,
+        expiresAt: Date.now() + 60 * 60 * 1000,
+      });
+      return { lat: legacy.lat, lng: legacy.lng };
+    }
+    return undefined;
   }
 
   private shouldThrottleLive(): boolean {
@@ -1164,6 +1234,7 @@ export class PlaceProvidersService {
       q: query.q ?? '',
       category: query.category ?? '',
       province: geo.provinceCode ?? '',
+      ward: query.ward ?? '',
       lat: geo.lat ? Number(geo.lat.toFixed(3)) : '',
       lng: geo.lng ? Number(geo.lng.toFixed(3)) : '',
       r: effectiveRadius,
@@ -1479,11 +1550,25 @@ export class PlaceProvidersService {
 
   async searchCandidates(query: PlaceCandidatesSearchQueryDto) {
     const { page, limit, skip } = pageParams(query);
-    const geo = this.resolveGeoContext(query);
+
+    // When a specific Ward/Commune is selected, resolve its true coordinates & boundary box
+    // so Overpass, Geoapify, Photon, OSM, and radius filtering center on the ward (not province center!).
+    const wardGeo = query.ward?.trim()
+      ? await this.resolveWardGeo(query.ward, query.province)
+      : undefined;
+    const effectiveQuery: PlaceCandidatesSearchQueryDto = wardGeo
+      ? {
+          ...query,
+          lat: wardGeo.lat,
+          lng: wardGeo.lng,
+          radiusMeters: query.radiusMeters ?? 3500,
+        }
+      : query;
+    const geo = this.resolveGeoContext(effectiveQuery);
 
     const requested: ExternalProviderName[] =
-      query.providers && query.providers.length > 0
-        ? query.providers
+      effectiveQuery.providers && effectiveQuery.providers.length > 0
+        ? effectiveQuery.providers
         : ALL_SEARCH_PROVIDERS.filter(p => this.isProviderConfigured(p));
 
     if (
@@ -1507,19 +1592,19 @@ export class PlaceProvidersService {
       const tasks = providersToRun.map(provider => async () => {
         switch (provider) {
           case 'OVERPASS':
-            return this.searchOverpass(query, radiusOverride);
+            return this.searchOverpass(effectiveQuery, radiusOverride);
           case 'PHOTON':
-            return this.searchPhoton(query);
+            return this.searchPhoton(effectiveQuery);
           case 'OSM':
-            return this.searchOsm(query);
+            return this.searchOsm(effectiveQuery);
           case 'WIKIDATA':
-            return this.searchWikidata(query);
+            return this.searchWikidata(effectiveQuery);
           case 'GEOAPIFY':
-            return this.searchGeoapify(query, radiusOverride);
+            return this.searchGeoapify(effectiveQuery, radiusOverride);
           case 'GOONG':
-            return this.searchGoong(query, radiusOverride);
+            return this.searchGoong(effectiveQuery, radiusOverride);
           case 'GOOGLE_PLACES':
-            return this.searchGooglePlaces(query, radiusOverride);
+            return this.searchGooglePlaces(effectiveQuery, radiusOverride);
         }
       });
 
@@ -1543,12 +1628,13 @@ export class PlaceProvidersService {
     let { groups, errors } = await runPass(activeProviders);
     let { items: raw } = deduplicateAndEnrichCandidates(groups);
 
-    // Progressive radius expansion (capped at 25km) ONLY on spatial radius providers when results are sparse (< 6)
+    // Progressive radius expansion (capped at 25km) ONLY when no strict ward boundary without radius was requested
     const radiusProviders = activeProviders.filter(
       p => p === 'OVERPASS' || p === 'GEOAPIFY' || p === 'GOONG',
     );
     const shouldExpand =
-      query.autoExpandRadius !== false &&
+      effectiveQuery.autoExpandRadius !== false &&
+      !query.ward &&
       raw.length < 6 &&
       geo.lat !== undefined &&
       geo.lng !== undefined &&
@@ -1568,8 +1654,54 @@ export class PlaceProvidersService {
       throw new ApiException(primary.status, primary.code, primary.message);
     }
 
-    // Apply explicit radius filter around the selected area center (when user typed radiusMeters without ward override)
-    if (geo.lat !== undefined && geo.lng !== undefined && query.radiusMeters !== undefined && !query.ward) {
+    // Strict Ward / Commune filtering & ranking when user selected a Ward
+    if (query.ward?.trim()) {
+      const wardNorm = stripVnPrefix(query.ward, WARD_PREFIXES);
+      const explicitRadius = query.radiusMeters;
+      const bb = wardGeo?.bbox;
+      const margin = 0.002; // ~220m border tolerance around OSM ward bounding box
+
+      const scored = raw
+        .map(item => {
+          const addrNorm = normalizeSearchText(item.addressText ?? '');
+          const addrMatchesWard = Boolean(wardNorm && wardNorm.length >= 2 && addrNorm.includes(wardNorm));
+          const insideBbox = Boolean(
+            bb &&
+              item.location.lat >= bb[0] - margin &&
+              item.location.lat <= bb[1] + margin &&
+              item.location.lng >= bb[2] - margin &&
+              item.location.lng <= bb[3] + margin,
+          );
+          const dist = wardGeo
+            ? haversineMeters(wardGeo.lat, wardGeo.lng, item.location.lat, item.location.lng)
+            : Number.POSITIVE_INFINITY;
+          return { item, addrMatchesWard, insideBbox, dist };
+        })
+        .filter(entry => {
+          if (explicitRadius !== undefined && wardGeo) {
+            // User selected Ward + Radius: keep places within radius of the ward center OR explicitly inside that ward
+            return entry.dist <= explicitRadius || entry.addrMatchesWard;
+          }
+          // User selected Ward only: strictly keep places inside the ward (by address match or ward bbox/3.5km)
+          if (entry.addrMatchesWard || entry.insideBbox) return true;
+          if (!bb && wardGeo && entry.dist <= 3500) return true;
+          return false;
+        })
+        .sort(
+          (a, b) =>
+            Number(b.addrMatchesWard) - Number(a.addrMatchesWard) ||
+            Number(b.insideBbox) - Number(a.insideBbox) ||
+            a.dist - b.dist,
+        );
+
+      raw = scored.map(entry => {
+        if (entry.addrMatchesWard && query.wardCode && !entry.item.wardCode) {
+          entry.item.wardCode = query.wardCode;
+        }
+        return entry.item;
+      });
+    } else if (geo.lat !== undefined && geo.lng !== undefined && query.radiusMeters !== undefined) {
+      // Province + explicit radius filter
       raw = raw
         .map(item => ({
           item,
