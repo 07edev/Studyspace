@@ -19,6 +19,7 @@ type Options = {
   signal?: AbortSignal;
   accessToken?: string;
   idempotencyKey?: string;
+  timeoutMs?: number;
 };
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -50,13 +51,14 @@ export function createApiClient({
       const timer = setTimeout(() => {
         timedOut = true;
         controller.abort();
-      }, timeoutMs);
+      }, options.timeoutMs ?? timeoutMs);
+      const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
       try {
         const response = await fetcher(`${baseUrl.replace(/\/$/, '')}${path}`, {
           method: options.method ?? 'GET',
           headers: {
             Accept: 'application/json',
-            ...(options.body !== undefined
+            ...(options.body !== undefined && !isFormData
               ? { 'Content-Type': 'application/json' }
               : {}),
             ...(options.accessToken
@@ -67,9 +69,11 @@ export function createApiClient({
               : {}),
           },
           body:
-            options.body !== undefined
-              ? JSON.stringify(options.body)
-              : undefined,
+            options.body === undefined
+              ? undefined
+              : isFormData
+                ? (options.body as FormData)
+                : JSON.stringify(options.body),
           signal: controller.signal,
         });
         // 204 has no JSON body. Callers use request<void> for these operations.

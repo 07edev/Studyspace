@@ -480,6 +480,7 @@ export type Suggestion = {
   placeId?: string;
   placeName?: string;
   proposedPlace?: PlaceUpsert;
+  proposedImages?: ImageRef[];
   changes?: SuggestionChange[];
   evidenceFileIds?: string[];
   status: SuggestionStatus;

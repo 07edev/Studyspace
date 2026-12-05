@@ -1910,12 +1910,44 @@ export class PlaceProvidersService {
 
     const base = (this.config.placeProviders?.osmNominatimUrl ?? 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
     const ua = this.config.placeProviders?.osmUserAgent ?? 'StudySpaceG1/1.0 (+https://studyspace.local)';
+    const geoapifyKey = this.config.placeProviders?.geoapifyApiKey?.trim();
 
-    const attempts = [
-      [query.line1, wardName, provinceName, 'Việt Nam'].filter(Boolean).join(', '),
-      query.line1 && provinceName ? [query.line1, provinceName, 'Việt Nam'].join(', ') : '',
-      wardName || provinceName ? [wardName, provinceName, 'Việt Nam'].filter(Boolean).join(', ') : '',
-    ].filter((q, idx, arr) => q.length > 0 && arr.indexOf(q) === idx);
+    // Build progressive Vietnamese address variants so house numbers / alleys (e.g. "48A1 ngõ 123 Yên Xá")
+    // still resolve accurately to the street/alley instead of falling back too far or failing.
+    const rawLine1 = query.line1?.trim() ?? '';
+    const lineVariants: string[] = [];
+    if (rawLine1) {
+      lineVariants.push(rawLine1);
+      // Strip leading house number (e.g. "48A1 ngõ 123 Yên Xá" -> "ngõ 123 Yên Xá", "12B Nguyễn Huệ" -> "Nguyễn Huệ")
+      const withoutHouse = rawLine1
+        .replace(/^(số\s*)?[0-9]+[a-zA-Z0-9/\-]*\s*[,.\-]?\s*/iu, '')
+        .trim();
+      if (withoutHouse.length >= 2 && withoutHouse !== rawLine1) {
+        lineVariants.push(withoutHouse);
+      }
+      // Strip alley/lane prefix (e.g. "ngõ 123 Yên Xá" / "ngách 4/2 Yên Xá" / "hẻm 15 Lê Lợi" -> "Yên Xá" / "Lê Lợi")
+      const withoutAlley = withoutHouse
+        .replace(/^(?:(?:ngõ|ngách|hẻm|kiệt|tổ|khu|lô|tầng)\s+[0-9a-zA-Z/\-]+\s*[,.\-]?\s*)+/iu, '')
+        .trim();
+      if (withoutAlley.length >= 2 && !lineVariants.includes(withoutAlley)) {
+        lineVariants.push(withoutAlley);
+      }
+    }
+
+    const streetAttempts: string[] = [];
+    for (const v of lineVariants) {
+      if (wardName && provinceName) streetAttempts.push(`${v}, ${wardName}, ${provinceName}, Việt Nam`);
+      if (provinceName) streetAttempts.push(`${v}, ${provinceName}, Việt Nam`);
+      if (!provinceName && !wardName) streetAttempts.push(`${v}, Việt Nam`);
+    }
+    const adminFallbacks = [
+      wardName && provinceName ? `${wardName}, ${provinceName}, Việt Nam` : '',
+      provinceName ? `${provinceName}, Việt Nam` : '',
+    ].filter(Boolean);
+
+    const dedupe = (list: string[]) => list.filter((q, idx, arr) => q.length > 0 && arr.indexOf(q) === idx);
+    const streetQueries = dedupe(streetAttempts);
+    const fallbackQueries = dedupe(adminFallbacks);
 
     type NominatimHit = {
       lat: string;
@@ -1924,8 +1956,7 @@ export class PlaceProvidersService {
       address?: NominatimAddress;
     };
 
-    let hit: NominatimHit | undefined;
-    for (const qText of attempts) {
+    const queryNominatim = async (qText: string): Promise<NominatimHit | undefined> => {
       const params = new URLSearchParams({
         q: qText,
         format: 'jsonv2',
@@ -1934,34 +1965,116 @@ export class PlaceProvidersService {
         limit: '1',
         'accept-language': 'vi',
       });
+      const rows = await this.fetchJson<NominatimHit[]>(
+        'OSM',
+        `${base}/search?${params.toString()}`,
+        { headers: { 'User-Agent': ua, Accept: 'application/json' } },
+      );
+      if (Array.isArray(rows) && rows.length > 0 && Number.isFinite(Number(rows[0].lat))) {
+        return rows[0];
+      }
+      return undefined;
+    };
+
+    const queryGeoapify = async (qText: string): Promise<NominatimHit | undefined> => {
+      if (!geoapifyKey) return undefined;
       try {
-        const rows = await this.fetchJson<NominatimHit[]>(
-          'OSM',
-          `${base}/search?${params.toString()}`,
-          { headers: { 'User-Agent': ua, Accept: 'application/json' } },
-        );
-        if (Array.isArray(rows) && rows.length > 0 && Number.isFinite(Number(rows[0].lat))) {
-          hit = rows[0];
-          break;
+        const params = new URLSearchParams({
+          text: qText,
+          filter: 'countrycode:vn',
+          lang: 'vi',
+          limit: '1',
+          format: 'json',
+          apiKey: geoapifyKey,
+        });
+        const res = await this.fetchJson<{
+          results?: Array<{
+            lat?: number;
+            lon?: number;
+            formatted?: string;
+            street?: string;
+            housenumber?: string;
+            suburb?: string;
+            city?: string;
+            state?: string;
+          }>;
+        }>('GEOAPIFY', `https://api.geoapify.com/v1/geocode/search?${params.toString()}`, {
+          headers: { Accept: 'application/json' },
+        });
+        const first = res?.results?.[0];
+        if (first && Number.isFinite(first.lat) && Number.isFinite(first.lon)) {
+          return {
+            lat: String(first.lat),
+            lon: String(first.lon),
+            display_name: first.formatted,
+            address: {
+              house_number: first.housenumber,
+              road: first.street,
+              suburb: first.suburb,
+              city: first.city,
+              state: first.state,
+            },
+          };
         }
+      } catch {
+        // Optional secondary geocoder; ignore errors and continue fallback chain.
+      }
+      return undefined;
+    };
+
+    let hit: NominatimHit | undefined;
+    let lastProviderError: unknown;
+
+    // 1. Prefer street-level precision (try Nominatim, then Geoapify on the richest street text before dropping down)
+    for (let i = 0; i < streetQueries.length; i++) {
+      const qText = streetQueries[i];
+      try {
+        hit = await queryNominatim(qText);
+        if (hit) break;
       } catch (err) {
-        if (err instanceof UpstreamProviderError) {
-          throw new ApiException(err.status, err.code, err.message);
+        lastProviderError = err;
+      }
+      if (i === 0 && geoapifyKey) {
+        hit = await queryGeoapify(qText);
+        if (hit) break;
+      }
+    }
+
+    // 2. If street lookup missed (e.g. brand-new alley or 2025 ward rename), try Geoapify on stripped street then admin center
+    if (!hit && geoapifyKey && streetQueries.length > 1) {
+      hit = await queryGeoapify(streetQueries[streetQueries.length - 1]);
+    }
+    if (!hit) {
+      for (const qText of fallbackQueries) {
+        try {
+          hit = await queryNominatim(qText);
+          if (hit) break;
+        } catch (err) {
+          lastProviderError = err;
         }
-        throw new ApiException(503, 'EXTERNAL_PROVIDER_UNAVAILABLE', 'Không thể tra cứu tọa độ từ địa chỉ.');
+        if (!hit && geoapifyKey) {
+          hit = await queryGeoapify(qText);
+          if (hit) break;
+        }
       }
     }
 
     if (!hit) {
+      if (lastProviderError instanceof UpstreamProviderError) {
+        throw new ApiException(lastProviderError.status, lastProviderError.code, lastProviderError.message);
+      }
       throw new ApiException(
         404,
         'GEOCODE_NOT_FOUND',
-        'Không tìm thấy tọa độ khớp với địa chỉ đã nhập. Thử kiểm tra tên đường hoặc chọn trên bản đồ.',
+        'Không tìm thấy tọa độ khớp với địa chỉ đã nhập. Vui lòng kiểm tra lại địa chỉ chi tiết.',
       );
     }
 
     const matched = await this.matchVnAdmin(hit.address);
-    const resolvedLine1 = query.line1 || extractStreetLine(hit.address, hit.display_name);
+    const resolvedLine1 = rawLine1 || extractStreetLine(hit.address, hit.display_name);
+    const finalProvinceName = provinceName ?? matched.provinceName;
+    const finalWardName = wardName ?? matched.wardName;
+    const composedDisplay = [resolvedLine1, finalWardName, finalProvinceName].filter(Boolean).join(', ');
     return {
       location: {
         lat: Number(Number(hit.lat).toFixed(6)),
@@ -1969,10 +2082,12 @@ export class PlaceProvidersService {
       },
       ...(resolvedLine1 ? { line1: resolvedLine1 } : {}),
       provinceCode: query.provinceCode ?? matched.provinceCode,
-      provinceName: provinceName ?? matched.provinceName,
+      provinceName: finalProvinceName,
       wardCode: query.wardCode ?? matched.wardCode,
-      wardName: wardName ?? matched.wardName,
-      ...(hit.display_name ? { displayText: hit.display_name.slice(0, 400) } : {}),
+      wardName: finalWardName,
+      ...((composedDisplay || hit.display_name)
+        ? { displayText: (composedDisplay || hit.display_name!).slice(0, 400) }
+        : {}),
     };
   }
 }

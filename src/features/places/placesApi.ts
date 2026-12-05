@@ -3,11 +3,14 @@ import type {
   BooleanResult,
   DuplicateCheck,
   DuplicateResult,
+  GeocodedLocation,
   Review,
   ReviewWrite,
   Suggestion,
   SuggestionCreate,
+  UploadedPlaceImage,
 } from '../../shared/contracts/places';
+import { withQuery } from '../../shared/query';
 
 export function placesApi(session: SessionManager) {
   return {
@@ -49,6 +52,26 @@ export function placesApi(session: SessionManager) {
         method: 'POST',
         body,
         idempotencyKey,
+      });
+    },
+    geocodeAddress(params: { line1?: string; provinceCode?: string; wardCode?: string }) {
+      return session.publicRequest<GeocodedLocation>(withQuery('/locations/geocode', params));
+    },
+    reverseGeocode(params: { lat: number; lng: number }) {
+      return session.publicRequest<GeocodedLocation>(withQuery('/locations/reverse', params));
+    },
+    uploadPlaceImage(file: { uri: string; name: string; mimeType: string }) {
+      const formData = new FormData();
+      formData.append('purpose', 'PLACE_IMAGE');
+      formData.append('file', {
+        uri: file.uri,
+        name: file.name,
+        type: file.mimeType,
+      } as unknown as Blob);
+      return session.request<UploadedPlaceImage>('/places/images', {
+        method: 'POST',
+        body: formData,
+        timeoutMs: 30_000,
       });
     },
   };

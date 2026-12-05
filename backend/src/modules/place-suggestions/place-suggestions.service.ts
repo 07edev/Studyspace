@@ -79,7 +79,16 @@ export class PlaceSuggestionsService implements OnModuleInit {
     const authorIds = [...new Set(docs.map(d => String(d.submittedBy)))];
     const placeIds = [...new Set(docs.filter(d => d.placeId).map(d => String(d.placeId)))];
 
-    const [userRows, placeRows] = await Promise.all([
+    const allProposedImageIds = [
+      ...new Set(
+        docs.flatMap(d => {
+          const ids = (d.proposedPlace as { imageFileIds?: unknown } | undefined)?.imageFileIds;
+          return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : [];
+        }),
+      ),
+    ];
+
+    const [userRows, placeRows, resolvedImageMeta] = await Promise.all([
       this.users
         .find({ _id: { $in: authorIds.map(id => new Types.ObjectId(id)) } })
         .select('profile')
@@ -89,6 +98,9 @@ export class PlaceSuggestionsService implements OnModuleInit {
             .find({ _id: { $in: placeIds.map(id => new Types.ObjectId(id)) } })
             .lean()
         : Promise.resolve([]),
+      allProposedImageIds.length > 0
+        ? (this.files.resolveMetadata?.(allProposedImageIds) ?? Promise.resolve(new Map()))
+        : Promise.resolve(new Map()),
     ]);
 
     const authorById = new Map(
@@ -115,6 +127,23 @@ export class PlaceSuggestionsService implements OnModuleInit {
               oldValue: readPlaceFieldValue(place, c.fieldPath),
             }))
           : doc.changes ?? [];
+      const proposedRaw = doc.proposedPlace as
+        | { name?: string; imageFileIds?: string[]; coverFileId?: string }
+        | undefined;
+      const proposedImageIds = Array.isArray(proposedRaw?.imageFileIds)
+        ? proposedRaw!.imageFileIds.filter((x): x is string => typeof x === 'string')
+        : [];
+      const chosenCover = proposedRaw?.coverFileId ?? proposedImageIds[0];
+      const proposedImages = proposedImageIds.map((fileId, idx) => {
+        const meta = resolvedImageMeta.get(fileId);
+        return {
+          fileId,
+          ...(meta?.url ? { url: meta.url } : {}),
+          ...(meta?.alt ? { alt: meta.alt } : {}),
+          sortOrder: idx,
+          isCover: fileId === chosenCover,
+        };
+      });
       return {
         id: String(doc._id),
         type: doc.type,
@@ -125,6 +154,7 @@ export class PlaceSuggestionsService implements OnModuleInit {
             ? { placeName: doc.proposedPlace.name }
             : {}),
         ...(doc.proposedPlace ? { proposedPlace: doc.proposedPlace } : {}),
+        ...(proposedImages.length > 0 ? { proposedImages } : {}),
         ...(changes.length > 0 ? { changes } : {}),
         evidenceFileIds: doc.evidenceFileIds ?? [],
         status: doc.status,

@@ -1,11 +1,12 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { Check, Lock } from 'lucide-react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Check, CheckCircle2, ImagePlus, LocateFixed, Lock, X } from 'lucide-react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSessionManager } from '../../shared/auth/AuthProvider';
 import type { Page } from '../../shared/contracts/api';
 import type {
   DuplicateResult,
+  GeoPoint,
   Place,
   PlaceCategory,
   QuietLevel,
@@ -15,6 +16,10 @@ import type {
   SuggestionCreate,
   TaxonomyItem,
 } from '../../shared/contracts/places';
+import {
+  getCurrentDevicePosition,
+  pickPlaceImagesFromDevice,
+} from '../../shared/native/deviceCapabilities';
 import { queryKeys, useApiQuery, usePagedQuery, useQueryClient, withQuery } from '../../shared/query';
 import { colors, radii } from '../../shared/theme/tokens';
 import {
@@ -30,7 +35,6 @@ import {
   useToast,
 } from '../../shared/ui';
 import { useDirtyGuard, useSubmit } from '../auth/formHooks';
-import { MapCanvas } from '../places/components/MapCanvas';
 import {
   formatAddress,
   PLACE_CATEGORY_LABEL,
@@ -41,6 +45,7 @@ import {
   SUGGESTION_TYPE_LABEL,
 } from '../places/placeLabels';
 import { placesApi } from '../places/placesApi';
+import { resolveMediaUrl } from '../places/placeVisuals';
 
 const CATEGORY_OPTIONS: { value: PlaceCategory; label: string }[] = [
   { value: 'CAFE', label: PLACE_CATEGORY_LABEL.CAFE },
@@ -65,10 +70,16 @@ const SUITABILITY_OPTIONS: { value: StudySuitability; label: string }[] = [
   { value: 'UNKNOWN', label: STUDY_SUITABILITY_LABEL.UNKNOWN },
 ];
 
-const DEFAULT_LAT = 10.7769;
-const DEFAULT_LNG = 106.7009;
+type UploadedSpacePhoto = {
+  fileId: string;
+  url: string;
+  localUri?: string;
+  name?: string;
+};
 
-// U20 (De xuat dia diem moi) + U21 (Chon toa do MapCanvas) + U22 (Canh bao trung lap) + U25 (Xac nhan gui)
+const MAX_SUGGESTION_IMAGES = 10;
+
+// U20 (De xuat dia diem moi: Tinh -> Phuong/Xa -> Dia chi suy toa do ngam, hoac Lay vi tri hien tai, tai anh khong gian) + U22 + U25
 export function CreateSuggestionModal() {
   const manager = useSessionManager();
   const queryClient = useQueryClient();
@@ -78,15 +89,26 @@ export function CreateSuggestionModal() {
   const dupSubmit = useSubmit();
   const api = useMemo(() => placesApi(manager), [manager]);
   const idemKeyRef = useRef(`suggest-create-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const geocodeSeqRef = useRef(0);
 
-  const [step, setStep] = useState<'form' | 'map' | 'duplicates' | 'confirm'>('form');
+  const [step, setStep] = useState<'form' | 'duplicates' | 'confirm'>('form');
   const [name, setName] = useState('');
   const [category, setCategory] = useState<PlaceCategory>('CAFE');
-  const [line1, setLine1] = useState('');
-  const [provinceCode, setProvinceCode] = useState('79');
+  const [provinceCode, setProvinceCode] = useState('');
   const [wardCode, setWardCode] = useState('');
-  const [lat, setLat] = useState(DEFAULT_LAT);
-  const [lng, setLng] = useState(DEFAULT_LNG);
+  const [line1, setLine1] = useState('');
+  // Coordinates are resolved silently in the background (either via address geocode or GPS) and NEVER shown to the user.
+  const [hiddenCoords, setHiddenCoords] = useState<GeoPoint>();
+  const [geocodedKey, setGeocodedKey] = useState('');
+  const [geoDisplayText, setGeoDisplayText] = useState<string>();
+  const [geoStatus, setGeoStatus] = useState<'idle' | 'resolving' | 'resolved_address' | 'resolved_gps'>('idle');
+  const [gpsLoading, setGpsLoading] = useState(false);
+
+  const [photos, setPhotos] = useState<UploadedSpacePhoto[]>([]);
+  const [coverFileId, setCoverFileId] = useState<string>();
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [photoError, setPhotoError] = useState<string>();
+
   const [description, setDescription] = useState('');
   const [phone, setPhone] = useState('');
   const [quietLevel, setQuietLevel] = useState<QuietLevel>('QUIET');
@@ -96,49 +118,244 @@ export function CreateSuggestionModal() {
 
   const provincesQuery = useApiQuery<Page<TaxonomyItem>>(
     queryKeys.taxonomy.provinces(),
-    '/locations/provinces',
+    withQuery('/locations/provinces', { limit: 100 }),
     { authenticated: false },
   );
   const wardsQuery = useApiQuery<Page<TaxonomyItem>>(
     queryKeys.taxonomy.wards(provinceCode),
-    withQuery('/locations/wards', { provinceCode }),
+    withQuery('/locations/wards', { provinceCode, limit: 500 }),
     { authenticated: false, enabled: provinceCode !== '' },
   );
 
-  const isDirty = name.trim() !== '' || line1.trim() !== '' || description.trim() !== '';
+  const isDirty =
+    name.trim() !== '' ||
+    provinceCode !== '' ||
+    wardCode !== '' ||
+    line1.trim() !== '' ||
+    photos.length > 0 ||
+    description.trim() !== '';
   useDirtyGuard(isDirty);
 
-  const provinceOptions = (provincesQuery.data?.items ?? []).length > 0
-    ? provincesQuery.data!.items.map(i => ({ value: i.code, label: i.name }))
-    : [
-        { value: '79', label: 'TP. Hồ Chí Minh' },
-        { value: '01', label: 'Hà Nội' },
-        { value: '48', label: 'Đà Nẵng' },
-      ];
-  const wardOptions = (wardsQuery.data?.items ?? []).map(i => ({ value: i.code, label: i.name }));
+  const provinceOptions = useMemo(
+    () => (provincesQuery.data?.items ?? []).map(i => ({ value: i.code, label: i.name })),
+    [provincesQuery.data?.items],
+  );
+  const wardOptions = useMemo(
+    () => (wardsQuery.data?.items ?? []).map(i => ({ value: i.code, label: i.name })),
+    [wardsQuery.data?.items],
+  );
+
+  const selectedProvinceName = provinceOptions.find(p => p.value === provinceCode)?.label;
+  const selectedWardName = wardOptions.find(w => w.value === wardCode)?.label;
+  const composedAddressText = [line1.trim(), selectedWardName, selectedProvinceName]
+    .filter(Boolean)
+    .join(', ');
+  const currentAddressKey = `${provinceCode}|${wardCode}|${line1.trim()}`;
+
+  // Silently geocode address -> coordinates whenever province + ward + street are filled.
+  useEffect(() => {
+    const trimmedLine = line1.trim();
+    const wardReady = wardCode !== '' || (wardsQuery.isSuccess && wardOptions.length === 0);
+    if (!provinceCode || !wardReady || trimmedLine.length < 3) {
+      return;
+    }
+    if (hiddenCoords && geocodedKey === currentAddressKey) {
+      return;
+    }
+    const seq = ++geocodeSeqRef.current;
+    const timer = setTimeout(() => {
+      setGeoStatus('resolving');
+      api
+        .geocodeAddress({
+          line1: trimmedLine,
+          provinceCode,
+          ...(wardCode ? { wardCode } : {}),
+        })
+        .then(res => {
+          if (geocodeSeqRef.current !== seq) {
+            return;
+          }
+          setHiddenCoords(res.location);
+          setGeocodedKey(currentAddressKey);
+          setGeoDisplayText(res.displayText);
+          setGeoStatus('resolved_address');
+        })
+        .catch(() => {
+          if (geocodeSeqRef.current === seq) {
+            setGeoStatus('idle');
+          }
+        });
+    }, 650);
+
+    return () => clearTimeout(timer);
+  }, [
+    api,
+    currentAddressKey,
+    geocodedKey,
+    hiddenCoords,
+    line1,
+    provinceCode,
+    wardCode,
+    wardOptions.length,
+    wardsQuery.isSuccess,
+  ]);
+
+  const useCurrentLocation = async () => {
+    if (gpsLoading) {
+      return;
+    }
+    setLocalError(undefined);
+    setGpsLoading(true);
+    setGeoStatus('resolving');
+    const seq = ++geocodeSeqRef.current;
+    try {
+      const pos = await getCurrentDevicePosition();
+      const res = await api.reverseGeocode({ lat: pos.lat, lng: pos.lng });
+      if (geocodeSeqRef.current !== seq) {
+        return;
+      }
+      const nextProvince = res.provinceCode ?? '';
+      const nextWard = res.wardCode ?? '';
+      const nextLine = (res.line1 ?? '').trim();
+      setProvinceCode(nextProvince);
+      setWardCode(nextWard);
+      setLine1(nextLine);
+      setHiddenCoords(res.location);
+      setGeocodedKey(`${nextProvince}|${nextWard}|${nextLine}`);
+      setGeoDisplayText(res.displayText);
+      setGeoStatus('resolved_gps');
+      toast('Đã tự động xác định địa chỉ từ vị trí hiện tại.');
+    } catch (err) {
+      setGeoStatus('idle');
+      setLocalError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể lấy vị trí hiện tại. Bạn có thể chọn Tỉnh, Phường/Xã và nhập địa chỉ thủ công.',
+      );
+    } finally {
+      setGpsLoading(false);
+    }
+  };
+
+  const pickAndUploadPhotos = async () => {
+    if (uploadingPhotos) {
+      return;
+    }
+    const remaining = MAX_SUGGESTION_IMAGES - photos.length;
+    if (remaining <= 0) {
+      setPhotoError(`Tối đa ${MAX_SUGGESTION_IMAGES} ảnh không gian.`);
+      return;
+    }
+    setPhotoError(undefined);
+    try {
+      const picked = await pickPlaceImagesFromDevice(remaining);
+      if (picked.length === 0) {
+        return;
+      }
+      setUploadingPhotos(true);
+      const uploaded: UploadedSpacePhoto[] = [];
+      const errors: string[] = [];
+      for (const item of picked) {
+        try {
+          const res = await api.uploadPlaceImage({
+            uri: item.uri,
+            name: item.name,
+            mimeType: item.mimeType || 'image/jpeg',
+          });
+          uploaded.push({
+            fileId: res.fileId,
+            url: res.url,
+            localUri: item.uri,
+            name: item.name,
+          });
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : `Không thể tải ảnh ${item.name}.`);
+        }
+      }
+      if (uploaded.length > 0) {
+        setPhotos(prev => {
+          const next = [...prev, ...uploaded];
+          if (!coverFileId && next[0]) {
+            setCoverFileId(next[0].fileId);
+          }
+          return next;
+        });
+        toast(`Đã tải lên ${uploaded.length} ảnh không gian.`);
+      }
+      if (errors.length > 0) {
+        setPhotoError(errors.join(' '));
+      }
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Không thể chọn ảnh từ thiết bị.');
+    } finally {
+      setUploadingPhotos(false);
+    }
+  };
+
+  const removePhoto = (fileId: string) => {
+    setPhotos(prev => {
+      const next = prev.filter(p => p.fileId !== fileId);
+      if (coverFileId === fileId) {
+        setCoverFileId(next[0]?.fileId);
+      }
+      return next;
+    });
+  };
 
   const validateAndCheckDuplicates = async () => {
     if (name.trim().length < 2) {
       setLocalError('Tên địa điểm cần tối thiểu 2 ký tự.');
       return;
     }
+    if (!provinceCode) {
+      setLocalError('Vui lòng chọn Tỉnh / Thành phố.');
+      return;
+    }
+    if (wardOptions.length > 0 && !wardCode) {
+      setLocalError('Vui lòng chọn Phường / Xã.');
+      return;
+    }
     if (line1.trim().length < 3) {
       setLocalError('Địa chỉ chi tiết cần tối thiểu 3 ký tự.');
       return;
     }
+    if (uploadingPhotos) {
+      setLocalError('Vui lòng chờ tải ảnh không gian hoàn tất.');
+      return;
+    }
     setLocalError(undefined);
-    const result = await dupSubmit.run(() =>
-      api.checkSuggestionDuplicate({
+
+    const result = await dupSubmit.run(async () => {
+      let resolvedCoords = hiddenCoords;
+      let resolvedText = composedAddressText || geoDisplayText;
+      if (!resolvedCoords || geocodedKey !== currentAddressKey) {
+        setGeoStatus('resolving');
+        const geo = await api.geocodeAddress({
+          line1: line1.trim(),
+          provinceCode,
+          ...(wardCode ? { wardCode } : {}),
+        });
+        resolvedCoords = geo.location;
+        resolvedText = composedAddressText || geo.displayText;
+        setHiddenCoords(geo.location);
+        setGeocodedKey(currentAddressKey);
+        setGeoDisplayText(geo.displayText);
+        setGeoStatus('resolved_address');
+      }
+
+      return api.checkSuggestionDuplicate({
         name: name.trim(),
-        location: { lat, lng },
+        location: resolvedCoords,
         address: {
           line1: line1.trim(),
           provinceCode,
           ...(wardCode ? { wardCode } : {}),
           countryCode: 'VN',
+          ...(resolvedText ? { displayText: resolvedText } : {}),
         },
-      }),
-    );
+      });
+    });
+
     if (result) {
       setDupResult(result);
       if (result.possibleDuplicates.length > 0) {
@@ -150,6 +367,15 @@ export function CreateSuggestionModal() {
   };
 
   const confirmSubmit = async () => {
+    if (!hiddenCoords) {
+      setLocalError('Chưa xác định được vị trí địa chỉ. Vui lòng quay lại kiểm tra địa chỉ.');
+      setStep('form');
+      return;
+    }
+    const finalDisplayText = composedAddressText || geoDisplayText;
+    const imageFileIds = photos.map(p => p.fileId);
+    const chosenCover = coverFileId && imageFileIds.includes(coverFileId) ? coverFileId : imageFileIds[0];
+
     const payload: SuggestionCreate = {
       type: 'CREATE',
       proposedPlace: {
@@ -160,8 +386,11 @@ export function CreateSuggestionModal() {
           provinceCode,
           ...(wardCode ? { wardCode } : {}),
           countryCode: 'VN',
+          ...(finalDisplayText ? { displayText: finalDisplayText } : {}),
         },
-        location: { lat, lng },
+        location: hiddenCoords,
+        ...(imageFileIds.length > 0 ? { imageFileIds } : {}),
+        ...(chosenCover ? { coverFileId: chosenCover } : {}),
         ...(description.trim() ? { description: description.trim() } : {}),
         ...(phone.trim() ? { phone: phone.trim() } : {}),
         quietLevel,
@@ -177,32 +406,6 @@ export function CreateSuggestionModal() {
       open({ name: 'feature', feature: 'suggestions' });
     }
   };
-
-  // U21 - Chon toa do tren ban do OSM
-  if (step === 'map') {
-    return (
-      <View style={styles.section}>
-        <AppText variant="heading">Chọn vị trí trên bản đồ (OSM)</AppText>
-        <AppText variant="caption" muted>
-          Chạm lên bản đồ để ghim tọa độ chính xác cho địa điểm.
-        </AppText>
-        <MapCanvas
-          center={{ lat, lng }}
-          selectable
-          selectedPoint={{ lat, lng }}
-          height={320}
-          onSelectPoint={pt => {
-            setLat(pt.lat);
-            setLng(pt.lng);
-          }}
-        />
-        <AppText variant="caption">
-          Tọa độ đã chọn: {lat.toFixed(5)}, {lng.toFixed(5)}
-        </AppText>
-        <Button title="Xác nhận vị trí" onPress={() => setStep('form')} />
-      </View>
-    );
-  }
 
   // U22 - Canh bao dia diem co the trung lap
   if (step === 'duplicates' && dupResult) {
@@ -235,7 +438,7 @@ export function CreateSuggestionModal() {
     );
   }
 
-  // U25 - Xac nhan gui de xuat
+  // U25 - Xac nhan gui de xuat (khong hien thi toa do tho cho nguoi dung)
   if (step === 'confirm') {
     return (
       <View style={styles.section}>
@@ -243,12 +446,31 @@ export function CreateSuggestionModal() {
         <Card style={styles.infoCard}>
           <AppText variant="label">{name.trim()}</AppText>
           <AppText variant="caption" muted>{PLACE_CATEGORY_LABEL[category]}</AppText>
-          <AppText>{line1.trim()} (Mã tỉnh: {provinceCode}{wardCode ? `, ${wardCode}` : ''})</AppText>
-          <AppText variant="caption" muted>Tọa độ: {lat.toFixed(5)}, {lng.toFixed(5)}</AppText>
+          <AppText>{composedAddressText || geoDisplayText || line1.trim()}</AppText>
           <AppText variant="caption" muted>
             {QUIET_LEVEL_LABEL[quietLevel]} · {STUDY_SUITABILITY_LABEL[studySuitability]}
           </AppText>
           {description.trim() ? <AppText muted>{description.trim()}</AppText> : null}
+          {photos.length > 0 && (
+            <View style={styles.photoConfirmWrap}>
+              <AppText variant="caption" muted>Ảnh không gian ({photos.length})</AppText>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photoRow}>
+                {photos.map((photo, idx) => {
+                  const uri = resolveMediaUrl(photo.url) ?? photo.localUri;
+                  return uri ? (
+                    <Image
+                      key={photo.fileId}
+                      source={{ uri }}
+                      style={styles.confirmThumb}
+                      resizeMode="cover"
+                      accessibilityLabel={`Ảnh không gian ${idx + 1}`}
+                      accessibilityIgnoresInvertColors
+                    />
+                  ) : null;
+                })}
+              </ScrollView>
+            </View>
+          )}
         </Card>
         {submit.message ? (
           <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
@@ -276,37 +498,168 @@ export function CreateSuggestionModal() {
         options={CATEGORY_OPTIONS}
         onChange={setCategory}
       />
-      <TextField
-        label="Địa chỉ chi tiết *"
-        value={line1}
-        onChangeText={setLine1}
-        placeholder="Số nhà, tên đường"
-        error={localError && line1.trim().length < 3 ? localError : submit.fields['proposedPlace.address.line1']}
-      />
-      <SelectField
-        label="Tỉnh / Thành phố *"
-        value={provinceCode}
-        options={provinceOptions}
-        onChange={next => {
-          setProvinceCode(next);
-          setWardCode('');
-        }}
-      />
-      {wardOptions.length > 0 && (
+
+      {/* Dia chi & tu dong dinh vi ngam (khong hien toa do tho cho nguoi dung) */}
+      <Card style={styles.addressCard}>
+        <View style={styles.rowBetween}>
+          <AppText variant="label">Địa chỉ địa điểm *</AppText>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Lấy vị trí hiện tại"
+            disabled={gpsLoading}
+            style={[styles.gpsButton, gpsLoading && styles.disabledBtn]}
+            onPress={useCurrentLocation}
+          >
+            <LocateFixed size={15} color={colors.primary} />
+            <AppText variant="caption" style={styles.gpsButtonText}>
+              {gpsLoading ? 'Đang lấy vị trí...' : 'Lấy vị trí hiện tại'}
+            </AppText>
+          </Pressable>
+        </View>
+
         <SelectField
-          label="Phường / Xã"
+          label="Tỉnh / Thành phố *"
+          value={provinceCode || undefined}
+          options={provinceOptions}
+          placeholder={provincesQuery.isPending ? 'Đang tải danh sách tỉnh...' : 'Chọn Tỉnh / Thành phố'}
+          searchPlaceholder="Tìm tỉnh / thành phố..."
+          error={localError && !provinceCode ? localError : submit.fields['proposedPlace.address.provinceCode']}
+          onChange={next => {
+            setProvinceCode(next);
+            setWardCode('');
+            setHiddenCoords(undefined);
+            setGeocodedKey('');
+            setGeoDisplayText(undefined);
+            setGeoStatus('idle');
+          }}
+        />
+
+        <SelectField
+          label="Phường / Xã *"
           value={wardCode || undefined}
           options={wardOptions}
-          placeholder="Không bắt buộc"
-          onChange={setWardCode}
+          disabled={!provinceCode || wardsQuery.isPending}
+          placeholder={
+            !provinceCode
+              ? 'Chọn Tỉnh / Thành phố trước'
+              : wardsQuery.isPending
+                ? 'Đang tải danh sách phường/xã...'
+                : wardOptions.length > 0
+                  ? 'Chọn Phường / Xã'
+                  : 'Không có danh sách phường/xã'
+          }
+          searchPlaceholder="Tìm phường / xã..."
+          error={localError && provinceCode && wardOptions.length > 0 && !wardCode ? localError : undefined}
+          onChange={next => {
+            setWardCode(next);
+            setHiddenCoords(undefined);
+            setGeocodedKey('');
+            setGeoStatus('idle');
+          }}
         />
-      )}
+
+        <TextField
+          label="Địa chỉ chi tiết *"
+          value={line1}
+          onChangeText={val => {
+            setLine1(val);
+            setHiddenCoords(undefined);
+            setGeocodedKey('');
+            setGeoStatus('idle');
+          }}
+          placeholder="Số nhà, ngõ, tên đường..."
+          hint="Vị trí trên bản đồ được hệ thống xác định tự động từ địa chỉ bạn nhập."
+          error={localError && line1.trim().length < 3 ? localError : submit.fields['proposedPlace.address.line1']}
+        />
+
+        {geoStatus === 'resolving' && (
+          <AppText variant="caption" muted>
+            Đang tự động xác định vị trí địa chỉ...
+          </AppText>
+        )}
+        {(geoStatus === 'resolved_address' || geoStatus === 'resolved_gps') && (
+          <View style={styles.geoOkRow}>
+            <CheckCircle2 size={14} color={colors.primary} />
+            <AppText variant="caption" style={styles.geoOkText}>
+              {geoStatus === 'resolved_gps'
+                ? 'Đã tự động điền địa chỉ chính xác từ vị trí hiện tại.'
+                : 'Đã tự động xác định vị trí cho địa chỉ này.'}
+            </AppText>
+          </View>
+        )}
+      </Card>
+
+      {/* Tai anh khong gian */}
       <Card style={styles.infoCard}>
-        <AppText variant="label">Vị trí tọa độ</AppText>
-        <AppText variant="caption" muted>
-          {lat.toFixed(5)}, {lng.toFixed(5)}
-        </AppText>
-        <Button variant="secondary" title="Chọn vị trí trên bản đồ" onPress={() => setStep('map')} />
+        <View style={styles.rowBetween}>
+          <View style={styles.grow}>
+            <AppText variant="label">Ảnh không gian ({photos.length}/{MAX_SUGGESTION_IMAGES})</AppText>
+            <AppText variant="caption" muted>
+              Tải ảnh thực tế của quán / phòng học để quản trị viên duyệt và hiển thị cho mọi người.
+            </AppText>
+          </View>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Tải ảnh không gian lên"
+          disabled={uploadingPhotos || photos.length >= MAX_SUGGESTION_IMAGES}
+          style={[
+            styles.uploadBtn,
+            (uploadingPhotos || photos.length >= MAX_SUGGESTION_IMAGES) && styles.disabledBtn,
+          ]}
+          onPress={pickAndUploadPhotos}
+        >
+          <ImagePlus size={18} color={colors.primary} />
+          <AppText variant="label" style={styles.gpsButtonText}>
+            {uploadingPhotos ? 'Đang tải ảnh lên...' : '+ Chọn ảnh không gian từ máy'}
+          </AppText>
+        </Pressable>
+
+        {photoError ? (
+          <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
+            {photoError}
+          </AppText>
+        ) : null}
+
+        {photos.length > 0 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photoRow}>
+            {photos.map((photo, idx) => {
+              const isCover = (coverFileId ?? photos[0]?.fileId) === photo.fileId;
+              const uri = resolveMediaUrl(photo.url) ?? photo.localUri;
+              return (
+                <View key={photo.fileId} style={styles.photoItem}>
+                  {uri ? (
+                    <Image
+                      source={{ uri }}
+                      style={styles.photoThumb}
+                      resizeMode="cover"
+                      accessibilityLabel={`Ảnh đã tải ${idx + 1}`}
+                      accessibilityIgnoresInvertColors
+                    />
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Xóa ảnh ${idx + 1}`}
+                    style={styles.removePhotoBtn}
+                    onPress={() => removePhoto(photo.fileId)}
+                  >
+                    <X size={13} color="#FFFFFF" />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={isCover ? 'Ảnh bìa hiện tại' : `Đặt ảnh ${idx + 1} làm ảnh bìa`}
+                    style={[styles.coverTag, isCover && styles.coverTagActive]}
+                    onPress={() => setCoverFileId(photo.fileId)}
+                  >
+                    <AppText variant="caption" style={isCover ? styles.coverTagActiveText : styles.coverTagText}>
+                      {isCover ? 'Ảnh bìa' : 'Đặt bìa'}
+                    </AppText>
+                  </Pressable>
+                </View>
+              );
+            })}
+          </ScrollView>
+        )}
       </Card>
 
       <SelectField label="Độ yên tĩnh" value={quietLevel} options={QUIET_OPTIONS} onChange={setQuietLevel} />
@@ -337,6 +690,7 @@ export function CreateSuggestionModal() {
       <Button
         title="Tiếp tục (Kiểm tra trùng)"
         loading={dupSubmit.pending}
+        disabled={uploadingPhotos || gpsLoading}
         onPress={validateAndCheckDuplicates}
       />
     </View>
@@ -633,6 +987,23 @@ export function SuggestionDetailModal({ suggestionId }: { suggestionId: string }
           <AppText>{PLACE_CATEGORY_LABEL[s.proposedPlace.category]}</AppText>
           <AppText muted>{formatAddress(s.proposedPlace.address)}</AppText>
           {s.proposedPlace.description ? <AppText muted>{s.proposedPlace.description}</AppText> : null}
+          {s.proposedImages && s.proposedImages.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photoRow}>
+              {s.proposedImages.map((img, idx) => {
+                const uri = resolveMediaUrl(img.url);
+                return uri ? (
+                  <Image
+                    key={img.fileId}
+                    source={{ uri }}
+                    style={styles.confirmThumb}
+                    resizeMode="cover"
+                    accessibilityLabel={`Ảnh không gian ${idx + 1}`}
+                    accessibilityIgnoresInvertColors
+                  />
+                ) : null;
+              })}
+            </ScrollView>
+          )}
         </Card>
       )}
 
@@ -676,11 +1047,69 @@ const styles = StyleSheet.create({
   },
   section: { gap: 14 },
   infoCard: { gap: 8 },
+  addressCard: { gap: 12 },
   dupCard: { gap: 8, backgroundColor: colors.primarySoft },
   rejectCard: { gap: 6, backgroundColor: colors.errorSoft, borderColor: colors.error },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   grow: { flex: 1 },
+  gpsButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    backgroundColor: colors.primarySoft,
+  },
+  gpsButtonText: { color: colors.primary, fontWeight: '700' },
+  disabledBtn: { opacity: 0.55 },
+  geoOkRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  geoOkText: { color: colors.primary, fontWeight: '600', flex: 1 },
+  uploadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: radii.sm,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  photoRow: { gap: 10, paddingVertical: 2 },
+  photoConfirmWrap: { gap: 6, marginTop: 4 },
+  photoItem: { width: 112, gap: 6, position: 'relative' },
+  photoThumb: { width: 112, height: 82, borderRadius: radii.sm, backgroundColor: colors.primarySoft },
+  confirmThumb: { width: 96, height: 72, borderRadius: radii.sm, backgroundColor: colors.primarySoft },
+  removePhotoBtn: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: 'rgba(24, 46, 40, 0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coverTag: {
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+  },
+  coverTagActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  coverTagText: { color: colors.muted, fontSize: 11, fontWeight: '600' },
+  coverTagActiveText: { color: colors.primary, fontSize: 11, fontWeight: '700' },
   fieldRow: {
     padding: 14,
     borderRadius: radii.sm,

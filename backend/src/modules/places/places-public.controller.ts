@@ -1,8 +1,10 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser, OptionalAuth, Public } from '../../common/decorators/auth.decorators';
 import type { IdentityContext } from '../../common/identity';
 import { PageQuery } from '../../common/utils/page';
+import { ForwardGeocodeQueryDto, ReverseGeocodeQueryDto } from './dto/place-providers.dto';
 import {
   HomeQueryDto,
   PlacesFacetsQueryDto,
@@ -10,11 +12,29 @@ import {
   PlacesPublicQueryDto,
 } from './dto/places-public.dto';
 import { PlacesPublicService } from './places-public.service';
+import { PlaceProvidersService } from './providers/place-providers.service';
 
 @ApiTags('PlacesPublic')
 @Controller()
 export class PlacesPublicController {
-  constructor(private readonly places: PlacesPublicService) {}
+  constructor(
+    private readonly places: PlacesPublicService,
+    private readonly providers: PlaceProvidersService,
+  ) {}
+
+  @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  @Get('locations/reverse')
+  reverseGeocode(@Query() query: ReverseGeocodeQueryDto) {
+    return this.providers.reverseGeocode(query);
+  }
+
+  @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  @Get('locations/geocode')
+  forwardGeocode(@Query() query: ForwardGeocodeQueryDto) {
+    return this.providers.forwardGeocode(query);
+  }
 
   @OptionalAuth()
   @Get('home')
