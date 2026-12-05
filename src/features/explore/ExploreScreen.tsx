@@ -251,6 +251,7 @@ export function ExploreScreen() {
           )}
           <MapCanvas
             center={location.coords}
+            userLocation={location.source === 'gps' ? location.coords : undefined}
             markers={mapQuery.data?.items ?? []}
             height={420}
             onBoundsChange={setBbox}
