@@ -21,6 +21,10 @@ type NativeDeviceModule = {
 const getNative = (): NativeDeviceModule | undefined =>
   NativeModules?.DeviceMediaLocation as NativeDeviceModule | undefined;
 
+export function hasNativeLocationSupport(): boolean {
+  return typeof getNative()?.getCurrentPosition === 'function';
+}
+
 export async function pickPlaceImagesFromDevice(maxCount = 5): Promise<PickedDeviceImage[]> {
   const mod = getNative();
   if (!mod?.pickPlaceImages) {

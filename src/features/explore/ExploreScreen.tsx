@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowUpDown, List, Map as MapIcon, MapPin, Search, SlidersHorizontal, X } from 'lucide-react-native';
+import { ArrowUpDown, List, LocateFixed, Map as MapIcon, MapPin, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSession } from '../../shared/auth/AuthProvider';
 import type { Page } from '../../shared/contracts/api';
@@ -21,14 +21,28 @@ const DEFAULT_BBOX = '105.72,20.94,105.92,21.12';
 export function ExploreScreen() {
   const session = useSession();
   const { open } = useModal();
-  const { location, filters, patchFilters, activeFilterCount } = useExplore();
+  const {
+    location,
+    locating,
+    refreshCurrentLocation,
+    filters,
+    patchFilters,
+    activeFilterCount,
+  } = useExplore();
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [bbox, setBbox] = useState(DEFAULT_BBOX);
 
   const isAuth = session.status === 'authenticated';
   const queryParams = useMemo(() => {
+    const effectiveSort =
+      filters.nearMe && location.coords
+        ? 'DISTANCE'
+        : filters.sort === 'DISTANCE' && !location.coords
+          ? 'RECOMMENDED'
+          : filters.sort;
+
     const params: Record<string, unknown> = {
-      sort: filters.sort,
+      sort: effectiveSort,
     };
     if (filters.q.trim()) {
       params.q = filters.q.trim();
@@ -36,7 +50,8 @@ export function ExploreScreen() {
     if (filters.category) {
       params.category = filters.category;
     }
-    if (location.provinceCode) {
+    // When "Gần tôi" or realtime GPS is active, rank globally around exact user coordinates without truncating across province boundaries.
+    if (!filters.nearMe && location.source === 'manual' && location.provinceCode) {
       params.provinceCode = location.provinceCode;
     }
     if (location.coords) {
@@ -67,6 +82,22 @@ export function ExploreScreen() {
     return params;
   }, [filters, location]);
 
+  const onPressNearMe = async () => {
+    if (filters.nearMe) {
+      patchFilters({ nearMe: false, sort: 'RECOMMENDED' });
+      return;
+    }
+    await refreshCurrentLocation({ silent: false, activateNearMe: true });
+  };
+
+  const realtimeAddressText = locating && !location.addressLabel
+    ? 'Đang lấy vị trí hiện tại…'
+    : location.addressLabel
+      ? location.addressLabel
+      : location.wardName
+        ? `${location.wardName}, ${location.provinceName}`
+        : location.provinceName ?? 'Nhấn để lấy vị trí hiện tại';
+
   const listQuery = usePagedQuery<Place>(
     queryKeys.places.list(queryParams),
     '/places',
@@ -94,19 +125,32 @@ export function ExploreScreen() {
       <View style={styles.titleRow}>
         <View style={styles.grow}>
           <AppText variant="heading" style={styles.pageTitle}>Khám phá</AppText>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Chọn khu vực tìm kiếm"
-            style={styles.locationBtn}
-            onPress={() => open({ name: 'location-picker' })}
-          >
-            <MapPin size={13} color={colors.primary} />
-            <AppText variant="caption" style={styles.locationText} numberOfLines={1}>
-              {location.wardName
-                ? `${location.wardName}, ${location.provinceName}`
-                : location.provinceName ?? 'Toàn quốc · Chọn khu vực'}
-            </AppText>
-          </Pressable>
+          <View style={styles.locationRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Chọn khu vực tìm kiếm"
+              style={styles.locationBtn}
+              onPress={() => open({ name: 'location-picker' })}
+            >
+              {location.source === 'gps' ? (
+                <View style={styles.liveDot} />
+              ) : (
+                <MapPin size={13} color={colors.primary} />
+              )}
+              <AppText variant="caption" style={styles.locationText} numberOfLines={1}>
+                {realtimeAddressText}
+              </AppText>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cập nhật vị trí hiện tại"
+              disabled={locating}
+              style={[styles.locateIconBtn, locating && styles.locateIconBtnBusy]}
+              onPress={() => void refreshCurrentLocation({ silent: false })}
+            >
+              <LocateFixed size={14} color={colors.primary} />
+            </Pressable>
+          </View>
         </View>
         <View style={styles.modeToggle}>
           <Pressable
@@ -161,6 +205,11 @@ export function ExploreScreen() {
           onPress={() => open({ name: 'place-filter' })}
         />
         <Chip label="Sắp xếp" onPress={() => open({ name: 'place-sort' })} />
+        <Chip
+          label={locating && !filters.nearMe ? 'Đang định vị…' : 'Gần tôi'}
+          selected={filters.nearMe}
+          onPress={() => void onPressNearMe()}
+        />
         <Chip
           label="Đang mở"
           selected={filters.openNow}
@@ -243,8 +292,19 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   pageTitle: { fontSize: 22, fontWeight: '700' },
   grow: { flex: 1, gap: 2 },
-  locationBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start' },
-  locationText: { color: colors.primary, fontWeight: '600', fontSize: 12 },
+  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  locationBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#16A34A' },
+  locateIconBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locateIconBtnBusy: { opacity: 0.5 },
+  locationText: { color: colors.primary, fontWeight: '600', fontSize: 12, flexShrink: 1 },
   modeToggle: {
     flexDirection: 'row',
     borderRadius: radii.pill,

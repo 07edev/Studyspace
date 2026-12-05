@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { Modal, Text } from 'react-native';
+import { Modal, NativeModules, PermissionsAndroid, Text } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import StudySpaceApp from '../src/app/StudySpaceApp';
 import { resolveMediaUrl, resolvePlaceCoverSource } from '../src/features/places/placeVisuals';
@@ -140,7 +140,8 @@ const pressByLabel = async (label: string) => {
 };
 
 afterEach(async () => {
-  await act(async () => tree.unmount());
+  delete (NativeModules as Record<string, unknown>).DeviceMediaLocation;
+  await act(async () => tree?.unmount());
 });
 
 describe('Mobile Places & Explore (M9: USR-07, USR-08, U07-U14)', () => {
@@ -340,5 +341,68 @@ describe('Mobile Places & Explore (M9: USR-07, USR-08, U07-U14)', () => {
     const fallback = resolvePlaceCoverSource({ category: 'LIBRARY', images: [] });
     expect(fallback).toBeDefined();
     expect(fallback).not.toHaveProperty('uri');
+  });
+
+  test('activates "Gần tôi" filter using realtime GPS, displays current address under Khám phá, and queries DISTANCE with lat/lng', async () => {
+    jest.spyOn(PermissionsAndroid, 'requestMultiple').mockResolvedValue({
+      [PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION]: PermissionsAndroid.RESULTS.GRANTED,
+      [PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION]: PermissionsAndroid.RESULTS.GRANTED,
+    } as never);
+    (NativeModules as Record<string, unknown>).DeviceMediaLocation = {
+      getCurrentPosition: jest.fn(async () => ({ lat: 20.971, lng: 105.798, accuracy: 15 })),
+    };
+
+    const { session, calls } = makeSession(call => {
+      if (call.path.startsWith('/home')) {
+        return ok({ categories: [], nearby: [samplePlace], topRated: [], recentlyUpdated: [] });
+      }
+      if (call.path.startsWith('/taxonomies/place-categories')) {
+        return ok(page([]));
+      }
+      if (call.path.startsWith('/locations/reverse')) {
+        return ok({
+          location: { lat: 20.971, lng: 105.798 },
+          line1: '48A1 Yên Xá',
+          provinceCode: '01',
+          provinceName: 'Thành phố Hà Nội',
+          wardCode: '00643',
+          wardName: 'Phường Thanh Liệt',
+          displayText: '48A1 Yên Xá, Phường Thanh Liệt, Thành phố Hà Nội',
+        });
+      }
+      if (call.path.startsWith('/places?')) {
+        return ok(page([samplePlace]));
+      }
+      return undefined;
+    });
+
+    await act(async () => {
+      tree = ReactTestRenderer.create(<StudySpaceApp session={session} />);
+    });
+    await flush();
+    await pressButton('Bắt đầu khám phá');
+
+    // Switch to Explore tab
+    const exploreTab = tree.root.find(
+      n => n.props.route?.name === 'Explore' && typeof n.props.onPress === 'function',
+    );
+    await act(async () => {
+      exploreTab.props.onPress();
+    });
+    await flush();
+
+    // Realtime GPS address should already be displayed under "Khám phá"
+    expect(everything()).toContain('48A1 Yên Xá, Phường Thanh Liệt, Thành phố Hà Nội');
+
+    // Tap "Gần tôi" chip -> switches to DISTANCE sort around user's real lat/lng
+    await pressByLabel('Gần tôi');
+    await flush();
+
+    const nearMeCall = [...calls]
+      .reverse()
+      .find(c => c.path.startsWith('/places?') && c.path.includes('sort=DISTANCE'));
+    expect(nearMeCall).toBeDefined();
+    expect(nearMeCall?.path).toContain('lat=20.971');
+    expect(nearMeCall?.path).toContain('lng=105.798');
   });
 });

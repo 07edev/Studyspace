@@ -240,13 +240,25 @@ export function PlaceFilterModal() {
   );
 }
 
-// U11 - Sap xep ket qua (DISTANCE / RATING / UPDATED / POPULAR)
+// U11 - Sap xep ket qua (RECOMMENDED / DISTANCE / PRICE_ASC / RATING / UPDATED / POPULAR)
 export function PlaceSortModal() {
-  const { filters, patchFilters } = useExplore();
+  const { location, filters, patchFilters, refreshCurrentLocation } = useExplore();
   const { close } = useModal();
 
-  const pick = (sort: PlaceSort) => {
-    patchFilters({ sort });
+  const pick = async (sort: PlaceSort) => {
+    if (sort === 'DISTANCE') {
+      if (!location.coords) {
+        const resolved = await refreshCurrentLocation({ silent: false, activateNearMe: true });
+        if (resolved) {
+          close();
+        }
+        return;
+      }
+      patchFilters({ sort: 'DISTANCE', nearMe: true });
+      close();
+      return;
+    }
+    patchFilters({ sort, nearMe: false });
     close();
   };
 

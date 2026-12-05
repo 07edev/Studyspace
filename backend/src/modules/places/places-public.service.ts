@@ -172,8 +172,33 @@ export class PlacesPublicService {
         : this.places.find(baseFilter).sort({ ratingCount: -1, _id: -1 }).limit(8).lean(),
     ]);
 
+    const now = new Date();
+    const sortedNearbyDocs = hasCoords
+      ? [...nearbyDocs].sort((a, b) => {
+          const openDiff = Number(isOpenNowVn(b.hours, now)) - Number(isOpenNowVn(a.hours, now));
+          if (openDiff !== 0) return openDiff;
+          const da = haversineMeters(
+            query.lat!,
+            query.lng!,
+            a.location.coordinates[1],
+            a.location.coordinates[0],
+          );
+          const db = haversineMeters(
+            query.lat!,
+            query.lng!,
+            b.location.coordinates[1],
+            b.location.coordinates[0],
+          );
+          return da - db;
+        })
+      : [...nearbyDocs].sort((a, b) => {
+          const openDiff = Number(isOpenNowVn(b.hours, now)) - Number(isOpenNowVn(a.hours, now));
+          if (openDiff !== 0) return openDiff;
+          return (b.ratingCount ?? 0) - (a.ratingCount ?? 0);
+        });
+
     const [nearby, topRated, recentlyUpdated] = await Promise.all([
-      this.attachFavorites(nearbyDocs, userId, coords),
+      this.attachFavorites(sortedNearbyDocs, userId, coords),
       this.attachFavorites(topRatedDocs, userId, coords),
       this.attachFavorites(recentlyUpdatedDocs, userId, coords),
     ]);
@@ -286,31 +311,54 @@ export class PlacesPublicService {
     }
     void baseFilterNoGeo;
 
-    // When filtering openNow or sorting by DISTANCE, evaluate in-memory on bounded set for exact UTC+7 / distance.
-    if (query.openNow || query.sort === 'DISTANCE') {
+    const effectiveSort = query.sort ?? 'RECOMMENDED';
+    const needsInMemoryRanking =
+      Boolean(query.openNow) ||
+      effectiveSort === 'RECOMMENDED' ||
+      effectiveSort === 'DISTANCE' ||
+      effectiveSort === 'PRICE_ASC';
+
+    // Evaluate in-memory on bounded set for exact UTC+7 openNow priority, haversine distance, and price ranking.
+    if (needsInMemoryRanking) {
       const candidates: PlaceWithId[] = await this.places.find(filter).limit(500).lean();
       const now = new Date();
       let matched: PlaceWithId[] = query.openNow
         ? candidates.filter(p => isOpenNowVn(p.hours, now))
         : candidates;
-      if (query.sort === 'DISTANCE' && coords) {
+
+      const distOf = (p: PlaceWithId) =>
+        coords
+          ? haversineMeters(coords.lat, coords.lng, p.location.coordinates[1], p.location.coordinates[0])
+          : Number.POSITIVE_INFINITY;
+
+      if (effectiveSort === 'DISTANCE' || effectiveSort === 'RECOMMENDED') {
         matched = [...matched].sort((a, b) => {
-          const da = haversineMeters(
-            coords.lat,
-            coords.lng,
-            a.location.coordinates[1],
-            a.location.coordinates[0],
-          );
-          const db = haversineMeters(
-            coords.lat,
-            coords.lng,
-            b.location.coordinates[1],
-            b.location.coordinates[0],
-          );
-          return da - db;
+          // Always prioritize currently open places ahead of closed places
+          const openDiff = Number(isOpenNowVn(b.hours, now)) - Number(isOpenNowVn(a.hours, now));
+          if (openDiff !== 0) return openDiff;
+          if (coords) {
+            const dDiff = distOf(a) - distOf(b);
+            if (Math.abs(dDiff) > 1) return dDiff;
+          }
+          const ratingDiff = (b.ratingAverage ?? 0) - (a.ratingAverage ?? 0);
+          if (ratingDiff !== 0) return ratingDiff;
+          return (b.ratingCount ?? 0) - (a.ratingCount ?? 0);
+        });
+      } else if (effectiveSort === 'PRICE_ASC') {
+        matched = [...matched].sort((a, b) => {
+          const openDiff = Number(isOpenNowVn(b.hours, now)) - Number(isOpenNowVn(a.hours, now));
+          if (openDiff !== 0) return openDiff;
+          const aPrice = a.price?.minVnd ?? Number.POSITIVE_INFINITY;
+          const bPrice = b.price?.minVnd ?? Number.POSITIVE_INFINITY;
+          if (aPrice !== bPrice) return aPrice - bPrice;
+          if (coords) {
+            const dDiff = distOf(a) - distOf(b);
+            if (Math.abs(dDiff) > 1) return dDiff;
+          }
+          return (b.ratingAverage ?? 0) - (a.ratingAverage ?? 0);
         });
       } else {
-        matched = this.sortInMemory(matched, query.sort);
+        matched = this.sortInMemory(matched, effectiveSort);
       }
       const total = matched.length;
       const slice = matched.slice(skip, skip + limit);
@@ -319,9 +367,9 @@ export class PlacesPublicService {
     }
 
     const sortSpec: Record<string, 1 | -1> =
-      query.sort === 'RATING'
+      effectiveSort === 'RATING'
         ? { ratingAverage: -1, ratingCount: -1, _id: -1 }
-        : query.sort === 'POPULAR'
+        : effectiveSort === 'POPULAR'
           ? { ratingCount: -1, ratingAverage: -1, _id: -1 }
           : { updatedAt: -1, _id: -1 };
 

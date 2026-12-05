@@ -9,7 +9,7 @@ import type {
   SuggestionType,
 } from '../../shared/contracts/places';
 
-export type PlaceSort = 'DISTANCE' | 'RATING' | 'UPDATED' | 'POPULAR';
+export type PlaceSort = 'RECOMMENDED' | 'DISTANCE' | 'PRICE_ASC' | 'RATING' | 'UPDATED' | 'POPULAR';
 
 export const PLACE_CATEGORY_LABEL: Record<PlaceCategory, string> = {
   CAFE: 'Quán cà phê',
@@ -45,8 +45,10 @@ export const DAY_OF_WEEK_LABEL: Record<DayOfWeek, string> = {
 };
 
 export const PLACE_SORT_OPTIONS: { value: PlaceSort; label: string; description: string }[] = [
+  { value: 'RECOMMENDED', label: 'Gần bạn & đang mở', description: 'Ưu tiên nơi đang mở cửa và gần vị trí của bạn nhất' },
+  { value: 'DISTANCE', label: 'Gần tôi nhất', description: 'Ưu tiên khoảng cách gần vị trí hiện tại nhất' },
+  { value: 'PRICE_ASC', label: 'Giá ổn nhất', description: 'Ưu tiên mức giá hợp lý từ thấp đến cao' },
   { value: 'RATING', label: 'Đánh giá cao nhất', description: 'Ưu tiên nơi có điểm đánh giá tốt' },
-  { value: 'DISTANCE', label: 'Gần bạn nhất', description: 'Ưu tiên khoảng cách gần vị trí hiện tại' },
   { value: 'UPDATED', label: 'Mới cập nhật', description: 'Thông tin vừa được làm mới gần đây' },
   { value: 'POPULAR', label: 'Phổ biến nhất', description: 'Nhiều sinh viên đánh giá và quan tâm' },
 ];

@@ -112,9 +112,11 @@ export function HomeScreen() {
           >
             <MapPin size={13} color={colors.primary} />
             <AppText variant="caption" style={styles.kicker} numberOfLines={1}>
-              {location.wardName
-                ? `${location.wardName}, ${location.provinceName}`
-                : location.provinceName ?? 'Chọn khu vực học tập'}
+              {location.addressLabel
+                ? location.addressLabel
+                : location.wardName
+                  ? `${location.wardName}, ${location.provinceName}`
+                  : location.provinceName ?? 'Chọn khu vực học tập'}
             </AppText>
             <ChevronRight size={13} color={colors.primary} />
           </Pressable>

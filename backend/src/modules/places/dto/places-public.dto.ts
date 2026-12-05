@@ -30,7 +30,14 @@ const toCsvList = ({ value }: { value: unknown }) => {
   return undefined;
 };
 
-export const PLACE_PUBLIC_SORTS = ['DISTANCE', 'RATING', 'UPDATED', 'POPULAR'] as const;
+export const PLACE_PUBLIC_SORTS = [
+  'RECOMMENDED',
+  'DISTANCE',
+  'PRICE_ASC',
+  'RATING',
+  'UPDATED',
+  'POPULAR',
+] as const;
 export type PlacePublicSort = (typeof PLACE_PUBLIC_SORTS)[number];
 
 export class HomeQueryDto {
