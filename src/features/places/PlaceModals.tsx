@@ -431,7 +431,15 @@ export function PlaceDetailModal({ placeId }: { placeId: string }) {
       <View style={styles.chips}>
         <Chip label={PLACE_CATEGORY_LABEL[place.category]} />
         {place.openNow !== undefined && (
-          <Chip label={place.openNow ? 'Đang mở cửa' : 'Đang đóng cửa'} selected={place.openNow} />
+          <View style={[styles.statusPill, place.openNow ? styles.statusPillOpen : styles.statusPillClosed]}>
+            <View style={[styles.statusDot, place.openNow ? styles.statusDotOpen : styles.statusDotClosed]} />
+            <AppText
+              variant="caption"
+              style={place.openNow ? styles.statusTextOpen : styles.statusTextClosed}
+            >
+              {place.openNow ? 'Đang mở cửa' : 'Đang đóng cửa'}
+            </AppText>
+          </View>
         )}
         <Chip label={QUIET_LEVEL_LABEL[place.quietLevel]} />
         <Chip label={STUDY_SUITABILITY_LABEL[place.studySuitability]} />
@@ -495,7 +503,7 @@ export function PlaceDetailModal({ placeId }: { placeId: string }) {
           {place.hours.map(d => (
             <View style={styles.rowBetween} key={d.day}>
               <AppText variant="label">{DAY_OF_WEEK_LABEL[d.day]}</AppText>
-              <AppText muted>
+              <AppText muted={!d.closed} style={d.closed ? styles.closedHourText : undefined}>
                 {d.closed
                   ? 'Đóng cửa'
                   : d.intervals.map(iv => `${iv.open}–${iv.close}${iv.overnight ? ' (+1)' : ''}`).join(', ')}
@@ -631,5 +639,22 @@ const styles = StyleSheet.create({
   heroCover: { width: '100%', height: 192, borderRadius: radii.md, backgroundColor: colors.primarySoft },
   galleryPlaceholder: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
   fullPhoto: { width: '100%', height: 320, borderRadius: radii.md, backgroundColor: colors.surface },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  statusPillOpen: { backgroundColor: '#DCFCE7', borderColor: '#86EFAC' },
+  statusPillClosed: { backgroundColor: '#FEE2E2', borderColor: '#FCA5A5' },
+  statusDot: { width: 7, height: 7, borderRadius: 4 },
+  statusDotOpen: { backgroundColor: '#16A34A' },
+  statusDotClosed: { backgroundColor: '#DC2626' },
+  statusTextOpen: { color: '#15803D', fontWeight: '700' },
+  statusTextClosed: { color: '#B91C1C', fontWeight: '700' },
+  closedHourText: { color: '#B91C1C', fontWeight: '600' },
   iconHints: { height: 0, overflow: 'hidden' },
 });
