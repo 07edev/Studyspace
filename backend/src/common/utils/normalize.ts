@@ -11,7 +11,7 @@ export const sha256 = (value: string) =>
 // Opaque high-entropy token for refresh tokens / reset grants. Store only sha256 of it.
 export const randomToken = (bytes = 48) => randomBytes(bytes).toString('base64url');
 
-const SENSITIVE_KEY = /pass(word)?|token|otp|secret|hash|authorization|cookie|pin/i;
+const SENSITIVE_KEY = /pass(word)?|token|otp|secret|hash|authorization|cookie|pin|api[_-]?key/i;
 
 // Deep-redacts secrets before anything reaches audit logs or outbox payloads.
 export function redact(value: unknown, depth = 0): unknown {

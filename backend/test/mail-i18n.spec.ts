@@ -1,8 +1,9 @@
-import { createTransport } from 'nodemailer';
+import { createServer, type IncomingMessage, type Server } from 'http';
+import type { AddressInfo } from 'net';
 import request from 'supertest';
 import { ApiException } from '../src/common/api-error';
 import { loadConfig, type AppConfig } from '../src/config/configuration';
-import { SmtpMailService } from '../src/modules/auth/mail.service';
+import { BrevoMailService, type FetchLike } from '../src/modules/auth/mail.service';
 import { startEnv, type TestEnv } from './helpers';
 
 const baseEnv = {
@@ -10,101 +11,269 @@ const baseEnv = {
   MONGODB_URI: 'mongodb://127.0.0.1:27017/x',
 };
 
-describe('SMTP config', () => {
-  it('is mandatory in production and needs a sender', () => {
-    expect(() => loadConfig({ ...baseEnv, NODE_ENV: 'production' })).toThrow(/SMTP_HOST/);
-    expect(() => loadConfig({ ...baseEnv, SMTP_HOST: 'smtp.example.com' })).toThrow(/MAIL_FROM/);
+describe('Brevo config', () => {
+  it('is mandatory in both development and production and validates the sender email', () => {
+    expect(() => loadConfig({ ...baseEnv })).toThrow(/BREVO_API_KEY/);
+    expect(() => loadConfig({ ...baseEnv, NODE_ENV: 'development' })).toThrow(/BREVO_API_KEY/);
+    expect(() => loadConfig({ ...baseEnv, NODE_ENV: 'production' })).toThrow(/BREVO_API_KEY/);
+    expect(() => loadConfig({ ...baseEnv, BREVO_API_KEY: 'xkeysib-test' })).toThrow(
+      /BREVO_SENDER_EMAIL/,
+    );
+    expect(() =>
+      loadConfig({
+        ...baseEnv,
+        BREVO_API_KEY: 'xkeysib-test',
+        BREVO_SENDER_EMAIL: 'StudySpace <not-plain-email>',
+      }),
+    ).toThrow(/BREVO_SENDER_EMAIL/);
+    expect(() =>
+      loadConfig({
+        ...baseEnv,
+        BREVO_API_KEY: 'xkeysib-test',
+        BREVO_SENDER_EMAIL: 'no-reply@studyspace.vn',
+        BREVO_API_URL: 'ftp://invalid.example',
+      }),
+    ).toThrow(/BREVO_API_URL/);
   });
 
-  it('parses SMTP settings, inferring TLS mode from the port', () => {
-    const implicit = loadConfig({
+  it('parses Brevo settings with sensible defaults and stays optional only in NODE_ENV=test', () => {
+    const dev = loadConfig({
+      ...baseEnv,
+      NODE_ENV: 'development',
+      BREVO_API_KEY: 'xkeysib-dev-key',
+      BREVO_SENDER_EMAIL: 'no-reply@studyspace.vn',
+    });
+    expect(dev.brevo).toEqual({
+      apiKey: 'xkeysib-dev-key',
+      senderEmail: 'no-reply@studyspace.vn',
+      senderName: 'StudySpace',
+      apiUrl: 'https://api.brevo.com/v3/smtp/email',
+      timeoutMs: 15_000,
+    });
+
+    const prod = loadConfig({
       ...baseEnv,
       NODE_ENV: 'production',
-      SMTP_HOST: 'smtp.gmail.com',
-      SMTP_PORT: '465',
-      SMTP_USER: 'me@gmail.com',
-      SMTP_PASS: 'app-password',
-      MAIL_FROM: 'StudySpace <me@gmail.com>',
+      BREVO_API_KEY: 'xkeysib-prod-key',
+      BREVO_SENDER_EMAIL: 'auth@studyspace.vn',
+      BREVO_SENDER_NAME: 'StudySpace Auth',
+      BREVO_TIMEOUT_MS: '8000',
     });
-    expect(implicit.smtp).toMatchObject({ host: 'smtp.gmail.com', port: 465, secure: true });
-    const starttls = loadConfig({
-      ...baseEnv,
-      SMTP_HOST: 'smtp-relay.brevo.com',
-      MAIL_FROM: 'a@b.c',
+    expect(prod.brevo).toMatchObject({
+      apiKey: 'xkeysib-prod-key',
+      senderEmail: 'auth@studyspace.vn',
+      senderName: 'StudySpace Auth',
+      timeoutMs: 8_000,
     });
-    expect(starttls.smtp).toMatchObject({ port: 587, secure: false });
-    expect(loadConfig(baseEnv).smtp).toBeUndefined();
+
+    expect(loadConfig({ ...baseEnv, NODE_ENV: 'test' }).brevo).toBeUndefined();
+    expect(loadConfig({ ...baseEnv }, { requireBrevo: false }).brevo).toBeUndefined();
+    expect(() =>
+      loadConfig({ ...baseEnv, NODE_ENV: 'test', BREVO_API_KEY: 'xkeysib-only' }),
+    ).toThrow(/BREVO_SENDER_EMAIL/);
   });
 });
 
-describe('SmtpMailService', () => {
+describe('BrevoMailService', () => {
   const config = {
     otpTtlSeconds: 300,
-    smtp: { host: 'h', port: 587, secure: false, from: 'StudySpace <no-reply@example.com>' },
+    brevo: {
+      apiKey: 'xkeysib-secret-test-key',
+      senderEmail: 'no-reply@studyspace.vn',
+      senderName: 'StudySpace',
+      apiUrl: 'https://api.brevo.com/v3/smtp/email',
+      timeoutMs: 5_000,
+    },
   } as AppConfig;
 
-  it('sends a Vietnamese email containing the code, the expiry and a safety warning', async () => {
-    const transport = createTransport({ jsonTransport: true });
-    const send = vi.spyOn(transport, 'sendMail');
-    await new SmtpMailService(config, transport).sendOtp(
-      { email: 'user@example.test' },
-      'PASSWORD_RESET',
-      '123456',
+  it('sends a Vietnamese OTP email via Brevo Transactional Email API', async () => {
+    const fetchMock = vi.fn<FetchLike>(async () =>
+      new Response(JSON.stringify({ messageId: '<msg-1@brevo>' }), {
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+      }),
     );
-    const mail = send.mock.calls[0][0] as Record<string, string>;
-    expect(mail.to).toBe('user@example.test');
-    expect(mail.from).toBe('StudySpace <no-reply@example.com>');
-    expect(mail.subject).toBe('Mã đặt lại mật khẩu StudySpace');
-    expect(mail.text).toContain('123456');
-    expect(mail.text).toContain('5 phút');
-    expect(mail.text).toMatch(/Không chia sẻ/);
-    expect(mail.html).toContain('123456');
+
+    const service = new BrevoMailService(config, fetchMock);
+    await service.sendOtp({ email: 'user@example.test' }, 'PASSWORD_RESET', '123456');
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.brevo.com/v3/smtp/email');
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toMatchObject({
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'api-key': 'xkeysib-secret-test-key',
+    });
+    const payload = JSON.parse(String(init?.body));
+    expect(payload.sender).toEqual({ name: 'StudySpace', email: 'no-reply@studyspace.vn' });
+    expect(payload.to).toEqual([{ email: 'user@example.test' }]);
+    expect(payload.subject).toBe('Mã đặt lại mật khẩu StudySpace');
+    expect(payload.textContent).toContain('123456');
+    expect(payload.textContent).toContain('5 phút');
+    expect(payload.textContent).toMatch(/Không chia sẻ/);
+    expect(payload.htmlContent).toContain('123456');
+    expect(payload.tags).toEqual(['studyspace', 'otp', 'password_reset']);
+    expect(service.peekOtp()).toBeUndefined();
   });
 
-  it('turns delivery failures into a clean 503 that does not leak the code', async () => {
-    const transport = createTransport({ jsonTransport: true });
-    vi.spyOn(transport, 'sendMail').mockRejectedValue(new Error('connect ECONNREFUSED'));
-    const error = await new SmtpMailService(config, transport)
+  it('sends an admin invitation without password or OTP via Brevo API', async () => {
+    const fetchMock = vi.fn<FetchLike>(async () =>
+      new Response(JSON.stringify({ messageId: '<msg-2@brevo>' }), { status: 201 }),
+    );
+    await new BrevoMailService(config, fetchMock).sendAdminInvite(
+      { email: 'admin@example.test' },
+      'Super <Admin>',
+      'https://admin.studyspace.vn',
+    );
+    const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(payload.to).toEqual([{ email: 'admin@example.test' }]);
+    expect(payload.subject).toBe('Lời mời làm quản trị viên StudySpace');
+    expect(payload.htmlContent).toContain('Super &lt;Admin&gt;');
+    expect(payload.textContent).toContain('https://admin.studyspace.vn');
+    expect(payload.tags).toEqual(['studyspace', 'admin_invite']);
+  });
+
+  it('turns Brevo API rejections and network failures into a clean 503 without leaking secrets', async () => {
+    const rejectedFetch = vi.fn<FetchLike>(async () =>
+      new Response(JSON.stringify({ code: 'unauthorized', message: 'Key not found' }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const rejectedError = await new BrevoMailService(config, rejectedFetch)
       .sendOtp({ email: 'user@example.test' }, 'EMAIL_VERIFY', '654321')
       .catch(e => e);
-    expect(error).toBeInstanceOf(ApiException);
-    expect(error.code).toBe('MAIL_DELIVERY_FAILED');
-    expect(error.getStatus()).toBe(503);
-    expect(error.message).not.toContain('654321');
+    expect(rejectedError).toBeInstanceOf(ApiException);
+    expect(rejectedError.code).toBe('MAIL_DELIVERY_FAILED');
+    expect(rejectedError.getStatus()).toBe(503);
+    expect(rejectedError.message).not.toContain('654321');
+    expect(rejectedError.message).not.toContain('xkeysib');
+
+    const networkFetch = vi.fn<FetchLike>(async () => {
+      throw new Error('fetch failed: ECONNREFUSED');
+    });
+    const networkError = await new BrevoMailService(config, networkFetch)
+      .sendOtp({ email: 'user@example.test' }, 'EMAIL_VERIFY', '987654')
+      .catch(e => e);
+    expect(networkError).toBeInstanceOf(ApiException);
+    expect(networkError.code).toBe('MAIL_DELIVERY_FAILED');
+    expect(networkError.getStatus()).toBe(503);
+    expect(networkError.message).not.toContain('987654');
   });
 
   it('refuses SMS instead of pretending to send', async () => {
-    const service = new SmtpMailService(config, createTransport({ jsonTransport: true }));
+    const fetchMock = vi.fn<FetchLike>();
+    const service = new BrevoMailService(config, fetchMock);
     expect(service.canSendSms()).toBe(false);
-    const error = await service.sendOtp({ phone: '+84901234567' }, 'CONTACT_CHANGE', '111111').catch(e => e);
+    const error = await service
+      .sendOtp({ phone: '+84901234567' }, 'CONTACT_CHANGE', '111111')
+      .catch(e => e);
     expect(error.code).toBe('SMS_NOT_CONFIGURED');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
-describe('with a real SMTP service wired in', () => {
+describe('with BrevoMailService wired in e2e', () => {
+  type CapturedCall = { headers: IncomingMessage['headers']; body: Record<string, any> };
+  let server: Server;
+  let captured: CapturedCall[] = [];
+  let nextStatus = 201;
+  let nextResponseBody: unknown = { messageId: '<stub@brevo>' };
   let env: TestEnv;
+
   const post = (path: string, body: object, token?: string) => {
     const r = request(env.app.getHttpServer()).post(`/api/v1${path}`).send(body);
     return token ? r.set('Authorization', `Bearer ${token}`) : r;
   };
+
   beforeAll(async () => {
-    // Port 1 refuses connections immediately, so no email can actually leave the machine.
+    server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', chunk => chunks.push(chunk));
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        captured.push({ headers: req.headers, body: raw ? JSON.parse(raw) : {} });
+        res.statusCode = nextStatus;
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify(nextResponseBody));
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+
     env = await startEnv({
-      config: { smtp: { host: '127.0.0.1', port: 1, secure: false, from: 'StudySpace <no-reply@example.test>' } },
+      config: {
+        otpCooldownSeconds: 60,
+        brevo: {
+          apiKey: 'xkeysib-e2e-key',
+          senderEmail: 'no-reply@studyspace.vn',
+          senderName: 'StudySpace',
+          apiUrl: `http://127.0.0.1:${port}/v3/smtp/email`,
+          timeoutMs: 5_000,
+        },
+      },
     });
   });
-  afterAll(async () => {
-    await env.close();
+
+  beforeEach(() => {
+    captured = [];
+    nextStatus = 201;
+    nextResponseBody = { messageId: '<stub@brevo>' };
   });
 
-  it('reports MAIL_DELIVERY_FAILED when the mail server is unreachable', async () => {
-    const res = await post('/auth/register', {
+  afterAll(async () => {
+    await env.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+
+  it('delivers registration OTP via Brevo and allows email verification with that code', async () => {
+    await post('/auth/register', {
+      displayName: 'Brevo User',
+      email: 'brevo-ok@example.test',
+      password: 'Str0ngPassw0rd',
+      confirmPassword: 'Str0ngPassw0rd',
+    }).expect(201);
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0].headers['api-key']).toBe('xkeysib-e2e-key');
+    expect(captured[0].body.to).toEqual([{ email: 'brevo-ok@example.test' }]);
+    const codeMatch = String(captured[0].body.textContent).match(/\b(\d{6})\b/);
+    expect(codeMatch).toBeTruthy();
+
+    const verified = await post('/auth/email/verify', {
+      email: 'brevo-ok@example.test',
+      otp: codeMatch![1],
+    }).expect(200);
+    expect(verified.body.data.user).toMatchObject({
+      email: 'brevo-ok@example.test',
+      emailVerified: true,
+      status: 'ACTIVE',
+    });
+  });
+
+  it('returns MAIL_DELIVERY_FAILED when Brevo fails and discards the undelivered OTP so retry is not blocked by cooldown', async () => {
+    nextStatus = 502;
+    nextResponseBody = { code: 'bad_gateway', message: 'Upstream unavailable' };
+
+    const fail = await post('/auth/register', {
       displayName: 'Mail Fail',
       email: 'mailfail@example.test',
       password: 'Str0ngPassw0rd',
       confirmPassword: 'Str0ngPassw0rd',
     }).expect(503);
-    expect(res.body.error.code).toBe('MAIL_DELIVERY_FAILED');
+    expect(fail.body.error.code).toBe('MAIL_DELIVERY_FAILED');
+
+    // Once Brevo recovers, retrying immediately should not hit OTP_COOLDOWN.
+    nextStatus = 201;
+    nextResponseBody = { messageId: '<retry-ok@brevo>' };
+    await post('/auth/register', {
+      displayName: 'Mail Fail',
+      email: 'mailfail@example.test',
+      password: 'Str0ngPassw0rd',
+      confirmPassword: 'Str0ngPassw0rd',
+    }).expect(201);
   });
 
   it('rejects phone changes up front with SMS_NOT_CONFIGURED', async () => {
@@ -115,6 +284,7 @@ describe('with a real SMTP service wired in', () => {
       env.token(id),
     ).expect(503);
     expect(res.body.error.code).toBe('SMS_NOT_CONFIGURED');
+    expect(captured).toHaveLength(0);
   });
 });
 

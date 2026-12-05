@@ -1,10 +1,9 @@
-export type SmtpConfig = {
-  host: string;
-  port: number;
-  secure: boolean;
-  user?: string;
-  pass?: string;
-  from: string;
+export type BrevoConfig = {
+  apiKey: string;
+  senderEmail: string;
+  senderName: string;
+  apiUrl: string;
+  timeoutMs: number;
 };
 
 export type PlaceProvidersConfig = {
@@ -34,7 +33,7 @@ export type AppConfig = {
   otpMaxAttempts: number;
   otpCooldownSeconds: number;
   googleClientIds: string[];
-  smtp?: SmtpConfig;
+  brevo?: BrevoConfig;
   disableRateLimit: boolean;
   corsOrigins: string[];
   placeProviders?: PlaceProvidersConfig;
@@ -53,8 +52,19 @@ const list = (value: string | undefined) =>
     .map(s => s.trim())
     .filter(Boolean);
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DEFAULT_BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
+
+export type LoadConfigOptions = {
+  /** Overrides whether Brevo credentials are required (default: true outside NODE_ENV=test). */
+  requireBrevo?: boolean;
+};
+
 // Fails fast on missing/weak secrets instead of silently running insecurely.
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+export function loadConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  options: LoadConfigOptions = {},
+): AppConfig {
   const secret = env.JWT_ACCESS_SECRET ?? '';
   if (secret.length < 32) {
     throw new Error('JWT_ACCESS_SECRET must be set and at least 32 characters');
@@ -63,24 +73,34 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('MONGODB_URI is required');
   }
   const nodeEnv = env.NODE_ENV ?? 'development';
-  const smtpPort = int(env.SMTP_PORT, 587);
-  const smtp: SmtpConfig | undefined = env.SMTP_HOST
-    ? {
-        host: env.SMTP_HOST,
-        port: smtpPort,
-        // Port 465 is implicit TLS; 587 upgrades with STARTTLS.
-        secure: env.SMTP_SECURE ? env.SMTP_SECURE === 'true' : smtpPort === 465,
-        user: env.SMTP_USER || undefined,
-        pass: env.SMTP_PASS || undefined,
-        from: env.MAIL_FROM ?? '',
-      }
-    : undefined;
-  if (smtp && !smtp.from) {
-    throw new Error('MAIL_FROM is required when SMTP_HOST is set');
-  }
-  if (nodeEnv === 'production' && !smtp) {
-    // Without email nobody can verify an account or reset a password.
-    throw new Error('SMTP_HOST (and MAIL_FROM) must be configured in production');
+  const requireBrevo = options.requireBrevo ?? nodeEnv !== 'test';
+  const brevoApiKey = env.BREVO_API_KEY?.trim() ?? '';
+  const brevoSenderEmail = env.BREVO_SENDER_EMAIL?.trim() ?? '';
+  const brevoSenderName = env.BREVO_SENDER_NAME?.trim() || 'StudySpace';
+  const brevoApiUrl = env.BREVO_API_URL?.trim() || DEFAULT_BREVO_API_URL;
+  const brevoTimeoutMs = int(env.BREVO_TIMEOUT_MS, 15_000);
+
+  let brevo: BrevoConfig | undefined;
+  const shouldConfigureBrevo =
+    requireBrevo ||
+    (options.requireBrevo === undefined && Boolean(brevoApiKey || brevoSenderEmail));
+  if (shouldConfigureBrevo) {
+    if (!brevoApiKey) {
+      throw new Error('BREVO_API_KEY is required (see docs/EMAIL_SETUP.md)');
+    }
+    if (!brevoSenderEmail || !EMAIL_RE.test(brevoSenderEmail)) {
+      throw new Error('BREVO_SENDER_EMAIL must be a valid verified sender email in Brevo');
+    }
+    if (!/^https?:\/\//i.test(brevoApiUrl)) {
+      throw new Error('BREVO_API_URL must be an http(s) URL');
+    }
+    brevo = {
+      apiKey: brevoApiKey,
+      senderEmail: brevoSenderEmail,
+      senderName: brevoSenderName,
+      apiUrl: brevoApiUrl,
+      timeoutMs: brevoTimeoutMs,
+    };
   }
   return {
     nodeEnv,
@@ -93,7 +113,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     otpMaxAttempts: int(env.OTP_MAX_ATTEMPTS, 5),
     otpCooldownSeconds: int(env.OTP_COOLDOWN_SECONDS, 60),
     googleClientIds: list(env.GOOGLE_CLIENT_IDS),
-    smtp,
+    brevo,
     // Only honoured outside production so it cannot be left on by mistake.
     disableRateLimit: env.RATE_LIMIT_DISABLED === 'true' && nodeEnv !== 'production',
     corsOrigins: list(env.CORS_ORIGINS),

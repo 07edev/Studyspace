@@ -5,7 +5,7 @@ NestJS 11 + MongoDB (Mongoose 9). API prefix `/api/v1`, Swagger at `/api/docs` (
 ## Chạy
 
 1. Cần MongoDB đang chạy (local `mongodb://127.0.0.1:27017` hoặc Atlas).
-2. `cp .env.example .env`, điền `JWT_ACCESS_SECRET` (>= 32 ký tự) và `MONGODB_URI`.
+2. `cp .env.example .env`, điền `JWT_ACCESS_SECRET` (>= 32 ký tự), `MONGODB_URI`, `BREVO_API_KEY` và `BREVO_SENDER_EMAIL` (xem `docs/EMAIL_SETUP.md`).
    Sinh secret: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`
 3. `npm install`
 4. `npm run start:dev` (hoặc `npm run build && npm start`)
@@ -60,8 +60,7 @@ hoặc đổi quyền có hiệu lực ngay.
 - Super Admin đầu tiên (chỉ dev): `SEED_ADMIN_PASSWORD='...' npm run seed:admin` (bỏ biến để tự sinh mật khẩu, in một lần; chạy lại không tạo thêm tài khoản; `-- --reset-password` để đặt lại; từ chối khi `NODE_ENV=production`).
 - OTP: 6 số, HMAC theo secret, hết hạn 5 phút, tối đa 5 lần thử, cooldown 60 giây (429 + `Retry-After`).
 - Mật khẩu: scrypt; 10-72 ký tự, có chữ hoa, chữ thường, chữ số.
-- Email: gửi OTP qua SMTP khi có `SMTP_HOST` (bắt buộc ở production, thiếu thì không khởi động). Không có SMTP (chỉ dev)
-  thì OTP in ra log. Chọn nhà cung cấp và cấu hình: `docs/EMAIL_SETUP.md`. Thử nhanh: `npm run mail:test -- <email>`.
+- Email: toàn bộ email hệ thống (OTP đăng ký, đặt lại mật khẩu, đổi email, lời mời Admin) gửi qua **Brevo Transactional Email API** (`BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME`), bắt buộc ở cả `development` và `production` (chỉ dùng mock trong `NODE_ENV=test`). Hướng dẫn cấu hình: `docs/EMAIL_SETUP.md`. Thử nhanh: `npm run mail:test -- <email>`.
 - SMS: chưa tích hợp có chủ đích; đổi số điện thoại trả `503 SMS_NOT_CONFIGURED`.
 - Google: đặt `GOOGLE_CLIENT_IDS` (hướng dẫn tạo OAuth client: `docs/GOOGLE_SIGNIN_SETUP.md`); token được xác minh
   chữ ký/iss/aud/exp qua `google-auth-library`.

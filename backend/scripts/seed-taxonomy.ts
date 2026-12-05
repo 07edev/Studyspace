@@ -19,7 +19,7 @@ import {
 import { TaxonomyService } from '../src/modules/taxonomy/taxonomy.service';
 
 async function main() {
-  const config = loadConfig();
+  const config = loadConfig(process.env, { requireBrevo: false });
   await mongoose.connect(config.mongoUri);
   try {
     const model = mongoose.model(

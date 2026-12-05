@@ -77,6 +77,12 @@ export class OtpService {
     };
   }
 
+  /** Deletes an undelivered challenge so a transient mail error does not lock the user in cooldown. */
+  async discard(challengeId: string): Promise<void> {
+    if (!isValidObjectId(challengeId)) return;
+    await this.challenges.deleteOne({ _id: challengeId, consumedAt: null });
+  }
+
   /** Verifies the latest open challenge of a flow and consumes it atomically. */
   async verify(input: {
     purpose: string;

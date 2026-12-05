@@ -18,7 +18,7 @@ import { AdminProfile, AdminProfileSchema } from '../src/modules/identity/schema
 import { User, UserSchema } from '../src/modules/identity/schemas/user.schema';
 
 async function main() {
-  const config = loadConfig();
+  const config = loadConfig(process.env, { requireBrevo: false });
   if (config.nodeEnv === 'production') {
     throw new Error('Refusing to seed an admin account with NODE_ENV=production.');
   }
