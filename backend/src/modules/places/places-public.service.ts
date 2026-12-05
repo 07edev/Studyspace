@@ -144,18 +144,21 @@ export class PlacesPublicService {
     const coords = hasCoords ? { lat: query.lat!, lng: query.lng! } : undefined;
     const baseFilter: QueryFilter<PlaceEntity> = { status: PlaceStatus.PUBLISHED };
 
-    const [categoriesPage, topRatedDocs, recentlyUpdatedDocs, nearbyDocs] = await Promise.all([
+    const [categoriesPage, topRatedDocs, newestDocs, nearbyDocs] = await Promise.all([
       this.taxonomy.listByKind(TaxonomyKind.PLACE_CATEGORY, { page: 1, limit: 20 }),
+      // Highest rated first (ratingAverage desc -> ratingCount desc)
       this.places
         .find(baseFilter)
         .sort({ ratingAverage: -1, ratingCount: -1, _id: -1 })
         .limit(8)
         .lean(),
+      // Newly added places first ("Địa điểm mới mở": createdAt desc)
       this.places
         .find(baseFilter)
-        .sort({ updatedAt: -1, _id: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .limit(8)
         .lean(),
+      // Nearest places to user's realtime GPS coordinates (no small cutoff so nearby is always populated)
       hasCoords
         ? this.places
             .find({
@@ -163,7 +166,6 @@ export class PlacesPublicService {
               location: {
                 $near: {
                   $geometry: { type: 'Point', coordinates: [query.lng!, query.lat!] },
-                  $maxDistance: 15_000,
                 },
               },
             })
@@ -172,11 +174,8 @@ export class PlacesPublicService {
         : this.places.find(baseFilter).sort({ ratingCount: -1, _id: -1 }).limit(8).lean(),
     ]);
 
-    const now = new Date();
     const sortedNearbyDocs = hasCoords
       ? [...nearbyDocs].sort((a, b) => {
-          const openDiff = Number(isOpenNowVn(b.hours, now)) - Number(isOpenNowVn(a.hours, now));
-          if (openDiff !== 0) return openDiff;
           const da = haversineMeters(
             query.lat!,
             query.lng!,
@@ -191,16 +190,12 @@ export class PlacesPublicService {
           );
           return da - db;
         })
-      : [...nearbyDocs].sort((a, b) => {
-          const openDiff = Number(isOpenNowVn(b.hours, now)) - Number(isOpenNowVn(a.hours, now));
-          if (openDiff !== 0) return openDiff;
-          return (b.ratingCount ?? 0) - (a.ratingCount ?? 0);
-        });
+      : nearbyDocs;
 
     const [nearby, topRated, recentlyUpdated] = await Promise.all([
       this.attachFavorites(sortedNearbyDocs, userId, coords),
       this.attachFavorites(topRatedDocs, userId, coords),
-      this.attachFavorites(recentlyUpdatedDocs, userId, coords),
+      this.attachFavorites(newestDocs, userId, coords),
     ]);
 
     return {
@@ -369,9 +364,11 @@ export class PlacesPublicService {
     const sortSpec: Record<string, 1 | -1> =
       effectiveSort === 'RATING'
         ? { ratingAverage: -1, ratingCount: -1, _id: -1 }
-        : effectiveSort === 'POPULAR'
-          ? { ratingCount: -1, ratingAverage: -1, _id: -1 }
-          : { updatedAt: -1, _id: -1 };
+        : effectiveSort === 'NEWEST'
+          ? { createdAt: -1, _id: -1 }
+          : effectiveSort === 'POPULAR'
+            ? { ratingCount: -1, ratingAverage: -1, _id: -1 }
+            : { updatedAt: -1, _id: -1 };
 
     const [docs, total] = await Promise.all([
       this.places.find(filter).sort(sortSpec).skip(skip).limit(limit).lean(),
@@ -384,7 +381,16 @@ export class PlacesPublicService {
   private sortInMemory(docs: PlaceWithId[], sort?: PlacesPublicQueryDto['sort']) {
     const copy = [...docs];
     if (sort === 'RATING') {
-      return copy.sort((a, b) => (b.ratingAverage ?? 0) - (a.ratingAverage ?? 0));
+      return copy.sort(
+        (a, b) =>
+          (b.ratingAverage ?? 0) - (a.ratingAverage ?? 0) ||
+          (b.ratingCount ?? 0) - (a.ratingCount ?? 0),
+      );
+    }
+    if (sort === 'NEWEST') {
+      return copy.sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
     }
     if (sort === 'POPULAR') {
       return copy.sort((a, b) => (b.ratingCount ?? 0) - (a.ratingCount ?? 0));

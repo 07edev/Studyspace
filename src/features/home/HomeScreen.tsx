@@ -8,6 +8,7 @@ import {
   BookOpen,
   ChevronRight,
   Compass,
+  LocateFixed,
   MapPin,
   PlusCircle,
   Search,
@@ -39,7 +40,7 @@ export function HomeScreen() {
   const { open } = useModal();
   const { requireAuth } = useAuthGate();
   const session = useSession();
-  const { location, patchFilters } = useExplore();
+  const { location, locating, refreshCurrentLocation, patchFilters } = useExplore();
 
   const isAuth = session.status === 'authenticated';
   const homeParams = location.coords ? { lat: location.coords.lat, lng: location.coords.lng } : {};
@@ -63,7 +64,12 @@ export function HomeScreen() {
     navigation.navigate('Explore');
   };
 
-  const renderSection = (title: string, subtitle: string, items: Place[]) => {
+  const renderSection = (
+    title: string,
+    subtitle: string,
+    items: Place[],
+    onSeeAll: () => void,
+  ) => {
     if (items.length === 0) {
       return null;
     }
@@ -78,7 +84,7 @@ export function HomeScreen() {
             accessibilityRole="button"
             accessibilityLabel={`Xem tất cả ${title}`}
             style={styles.seeAll}
-            onPress={() => navigation.navigate('Explore')}
+            onPress={onSeeAll}
           >
             <AppText variant="caption" style={styles.seeAllText}>Tất cả</AppText>
             <ChevronRight size={14} color={colors.primary} />
@@ -98,28 +104,47 @@ export function HomeScreen() {
     );
   };
 
+  const homeLocationText = locating && !location.addressLabel
+    ? 'Đang lấy vị trí hiện tại…'
+    : location.addressLabel
+      ? location.addressLabel
+      : location.wardName
+        ? `${location.wardName}, ${location.provinceName}`
+        : location.provinceName ?? 'Nhấn để lấy vị trí hiện tại';
+
   return (
     <Screen contentStyle={styles.screenContent}>
       {/* Compact top bar */}
       <View style={styles.top}>
         <View style={styles.brandBlock}>
           <Brand />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Chọn khu vực"
-            style={styles.locationPill}
-            onPress={() => open({ name: 'location-picker' })}
-          >
-            <MapPin size={13} color={colors.primary} />
-            <AppText variant="caption" style={styles.kicker} numberOfLines={1}>
-              {location.addressLabel
-                ? location.addressLabel
-                : location.wardName
-                  ? `${location.wardName}, ${location.provinceName}`
-                  : location.provinceName ?? 'Chọn khu vực học tập'}
-            </AppText>
-            <ChevronRight size={13} color={colors.primary} />
-          </Pressable>
+          <View style={styles.locationRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Chọn khu vực"
+              style={styles.locationPill}
+              onPress={() => open({ name: 'location-picker' })}
+            >
+              {location.source === 'gps' ? (
+                <View style={styles.liveDot} />
+              ) : (
+                <MapPin size={13} color={colors.primary} />
+              )}
+              <AppText variant="caption" style={styles.kicker} numberOfLines={1}>
+                {homeLocationText}
+              </AppText>
+              <ChevronRight size={13} color={colors.primary} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cập nhật vị trí hiện tại"
+              disabled={locating}
+              style={[styles.locateBtn, locating && styles.locateBtnBusy]}
+              onPress={() => void refreshCurrentLocation({ silent: false })}
+            >
+              <LocateFixed size={13} color={colors.primary} />
+            </Pressable>
+          </View>
         </View>
         <Pressable
           accessibilityRole="button"
@@ -215,9 +240,33 @@ export function HomeScreen() {
       )}
       {homeQuery.data && (
         <>
-          {renderSection('Gần bạn', 'Thuận tiện di chuyển ngay lúc này', homeQuery.data.nearby)}
-          {renderSection('Đánh giá cao', 'Được sinh viên yêu thích nhất', homeQuery.data.topRated)}
-          {renderSection('Mới cập nhật', 'Không gian vừa làm mới thông tin', homeQuery.data.recentlyUpdated)}
+          {renderSection(
+            'Gần bạn',
+            'Lọc các địa điểm gần vị trí hiện tại nhất',
+            homeQuery.data.nearby,
+            () => {
+              patchFilters({ nearMe: true, sort: 'DISTANCE' });
+              navigation.navigate('Explore');
+            },
+          )}
+          {renderSection(
+            'Đánh giá cao',
+            'Xếp hạng từ cao xuống thấp',
+            homeQuery.data.topRated,
+            () => {
+              patchFilters({ nearMe: false, sort: 'RATING' });
+              navigation.navigate('Explore');
+            },
+          )}
+          {renderSection(
+            'Địa điểm mới mở',
+            'Không gian học tập vừa được thêm mới nhất',
+            homeQuery.data.recentlyUpdated,
+            () => {
+              patchFilters({ nearMe: false, sort: 'NEWEST' });
+              navigation.navigate('Explore');
+            },
+          )}
         </>
       )}
 
@@ -273,13 +322,24 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
+  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   locationPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    alignSelf: 'flex-start',
+    gap: 5,
+    flexShrink: 1,
   },
-  kicker: { color: colors.primary, fontWeight: '600', fontSize: 12 },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#16A34A' },
+  locateBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locateBtnBusy: { opacity: 0.5 },
+  kicker: { color: colors.primary, fontWeight: '600', fontSize: 12, flexShrink: 1 },
   heroBanner: {
     height: 152,
     borderRadius: 20,

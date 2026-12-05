@@ -35,6 +35,7 @@ export const PLACE_PUBLIC_SORTS = [
   'DISTANCE',
   'PRICE_ASC',
   'RATING',
+  'NEWEST',
   'UPDATED',
   'POPULAR',
 ] as const;
