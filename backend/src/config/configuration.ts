@@ -30,6 +30,8 @@ export type FileStorageConfig = {
   clamAvHost?: string;
   clamAvPort: number;
   clamAvTimeoutMs: number;
+  // Development only: where LocalFileStorage keeps files (default <cwd>/.uploads).
+  localDir?: string;
 };
 
 export type AppConfig = {
@@ -112,6 +114,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     clamAvHost: env.CLAMAV_HOST || undefined,
     clamAvPort: int(env.CLAMAV_PORT, 3310),
     clamAvTimeoutMs: int(env.CLAMAV_TIMEOUT_MS, 30_000),
+    localDir: env.FILE_LOCAL_DIR || undefined,
   };
   if (nodeEnv === 'production' && (!files.s3Bucket || !files.clamAvHost)) {
     throw new Error('FILE_S3_BUCKET and CLAMAV_HOST must be configured in production');

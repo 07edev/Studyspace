@@ -95,6 +95,8 @@ Cấu hình `FILE_S3_BUCKET`, `FILE_S3_REGION`, tùy chọn `FILE_S3_ENDPOINT` (
 và `CLAMAV_HOST`/`CLAMAV_PORT`. AWS workload identity được ưu tiên; nếu dùng access key thì
 cấu hình cả `FILE_S3_ACCESS_KEY_ID` và `FILE_S3_SECRET_ACCESS_KEY` qua secret store. Production
 từ chối khởi động nếu thiếu bucket hoặc scanner. `.env.example` chỉ chứa tên biến, không có secret.
+**Máy dev không cần S3 hay ClamAV:** khi `FILE_S3_BUCKET` để trống và `NODE_ENV` khác production, tệp lưu ở thư mục `backend/.uploads` (đổi bằng `FILE_LOCAL_DIR`; đã gitignore) qua URL ký ngắn hạn `/api/v1/files/local/...` — cùng luồng `initiate → PUT → complete` như S3, cùng kiểm tra size/Content-Type/chữ ký byte/checksum. Bộ quét thay thế chỉ chặn chuỗi thử EICAR và **không phải bộ quét virus**. Đường `/files/local` trả 404 ở production và không bao giờ được chọn ở đó. URL trả về là đường dẫn tương đối; App ghép với địa chỉ API (`resolveApiUrl` trong `src/shared/config.ts`).
+
 Mặc định URL upload/access hết hạn sau 10/5 phút; hạn mức mặc định là 100 MB mỗi 24 giờ,
 có thể đổi qua `FILE_DAILY_QUOTA_BYTES`. Ảnh giới hạn 10 MB; tài liệu/bằng chứng giới hạn 20 MB.
 

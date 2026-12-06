@@ -4,6 +4,7 @@ import { Image, Linking, StyleSheet, View } from 'react-native';
 import type { ReactNode } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthGate } from '../../shared/auth/AuthGate';
+import { resolveApiUrl } from '../../shared/config';
 import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
 import { queryKeys, useApiQuery, usePagedQuery, type PagedQuery } from '../../shared/query';
 import { AppText, Button, Card, EmptyState, PagedList, TextField, UploadPicker, useConfirm, useToast } from '../../shared/ui';
@@ -76,7 +77,10 @@ const errorMessage = (error: unknown) =>
 export function CommunityScreen() {
   const { open } = useModal();
   const { requireAuth } = useAuthGate();
-  const posts = usePagedQuery<Post>(queryKeys.posts.list(), '/posts', {}, { authenticated: false });
+  // The feed is public, but the server also says which posts THIS person liked/saved when a token is
+  // sent. Sending none for a signed-in person would hide their likes (and make un-liking impossible).
+  const signedIn = useSession().status === 'authenticated';
+  const posts = usePagedQuery<Post>(queryKeys.posts.list({ signedIn }), '/posts', {}, { authenticated: signedIn });
   const queryClient = useQueryClient();
   const session = useSessionManager();
   const toast = useToast();
@@ -174,7 +178,7 @@ function PostImage({ fileId }: { fileId: string }) {
   if (!image.data?.url) return null;
   return (
     <Image
-      source={{ uri: image.data.url }}
+      source={{ uri: resolveApiUrl(image.data.url) }}
       style={styles.postImage}
       accessibilityLabel="Ảnh đính kèm bài viết"
     />
@@ -327,7 +331,7 @@ function MyReportsModal() {
   const openEvidence = async (fileId: string) => {
     try {
       const access = await session.request<{ url: string }>(`/files/${fileId}/access`);
-      await Linking.openURL(access.url);
+      await Linking.openURL(resolveApiUrl(access.url));
     } catch (error) {
       toast(errorMessage(error));
     }
@@ -774,7 +778,7 @@ export function DocumentDetailModal({ documentId }: { documentId: string }) {
         `/documents/${documentId}/${action}`,
         { method: action === 'preview-access' ? 'GET' : 'POST' },
       );
-      await Linking.openURL(access.url);
+      await Linking.openURL(resolveApiUrl(access.url));
     } catch (error) {
       toast(errorMessage(error));
     }

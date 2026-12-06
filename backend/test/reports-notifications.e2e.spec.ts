@@ -57,7 +57,7 @@ describe('Reports and notifications', () => {
       targetType: 'POST',
       targetId: String(post._id),
       reasonCode: 'SPAM',
-    })).body.error.code).toBe('DUPLICATE_REPORT');
+    })).body.error.code).toBe('REPORT_DUPLICATE');
     expect((await call('get', `/reports/${reportId}`, env.token(otherId))).status).toBe(404);
 
     const assigned = await call('patch', `/admin/reports/${reportId}/assignment`, env.token(adminId), {

@@ -20,6 +20,8 @@ describe('SMTP config', () => {
     const implicit = loadConfig({
       ...baseEnv,
       NODE_ENV: 'production',
+      FILE_S3_BUCKET: 'files', // production also needs file storage and a virus scanner
+      CLAMAV_HOST: 'clamav',
       SMTP_HOST: 'smtp.gmail.com',
       SMTP_PORT: '465',
       SMTP_USER: 'me@gmail.com',

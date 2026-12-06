@@ -45,13 +45,21 @@ describe('access control', () => {
   });
 });
 
-describe('before any other team is connected', () => {
-  it('shows what TV1 owns and leaves the rest out instead of reporting zeros', async () => {
-    const res = await call('/admin/dashboard', reader).expect(200);
-    expect(Object.keys(res.body.data).sort()).toEqual(['newUsers', 'range', 'totalUsers']);
-    const activity = await call('/admin/statistics/activity', reader).expect(200);
-    expect(activity.body.data.series).toEqual(['users']);
-    expect(activity.body.data.items[0]).not.toHaveProperty('places');
+describe('numbers other teams do not provide', () => {
+  it('are left out, never reported as zero (a registry with no sources returns nothing of its own)', async () => {
+    const empty = new StatsRegistry();
+    const window = { from: new Date('2026-03-01T00:00:00+07:00'), to: new Date('2026-03-02T00:00:00+07:00') };
+    expect((await empty.overview(window)).stats).toEqual({});
+    expect((await empty.daily(window)).series.size).toBe(0);
+  });
+
+  it('shows the user numbers from TV1 plus only whole, non-negative counts from the connected teams', async () => {
+    const res = (await call('/admin/dashboard', reader).expect(200)).body.data;
+    expect(res).toEqual(expect.objectContaining({ totalUsers: expect.any(Number), newUsers: expect.any(Number), range: expect.any(Object) }));
+    for (const [key, value] of Object.entries(res)) {
+      if (['range', 'failedSources', 'placesByCategory'].includes(key)) continue;
+      expect(Number.isInteger(value) && (value as number) >= 0).toBe(true);
+    }
   });
 });
 
@@ -90,7 +98,7 @@ describe('GET /admin/statistics/activity', () => {
   });
 
   it('gives one point per day, zero where nothing happened, cut at Vietnam midnight', async () => {
-    const res = await call(`/admin/statistics/activity?${RANGE}`, reader).expect(200);
+    const res = await call(`/admin/statistics/activity?${RANGE}&module=users`, reader).expect(200);
     const { items, pagination, granularity, range, series } = res.body.data;
     expect({ granularity, range, series }).toEqual({ granularity: 'DAY', range: { from: '2026-03-01', to: '2026-03-14' }, series: ['users'] });
     expect(items).toHaveLength(14);
@@ -105,13 +113,13 @@ describe('GET /admin/statistics/activity', () => {
   });
 
   it('rolls up to weeks (Monday start) and months without losing anyone', async () => {
-    const weeks = (await call(`/admin/statistics/activity?${RANGE}&granularity=week`, reader).expect(200)).body.data;
+    const weeks = (await call(`/admin/statistics/activity?${RANGE}&module=users&granularity=week`, reader).expect(200)).body.data;
     expect(weeks.items).toEqual([
       { date: '2026-02-23', users: 1 }, // Sunday 1 Mar belongs to the week of Monday 23 Feb
       { date: '2026-03-02', users: 2 },
       { date: '2026-03-09', users: 1 },
     ]);
-    const months = (await call(`/admin/statistics/activity?${RANGE}&granularity=MONTH`, reader).expect(200)).body.data;
+    const months = (await call(`/admin/statistics/activity?${RANGE}&module=users&granularity=MONTH`, reader).expect(200)).body.data;
     expect(months.items).toEqual([{ date: '2026-03-01', users: 4 }]);
   });
 

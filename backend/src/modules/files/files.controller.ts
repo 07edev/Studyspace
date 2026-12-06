@@ -16,6 +16,7 @@ export class FilesController {
     return this.files.initiate(actor.userId, dto);
   }
 
+  @HttpCode(200) // spec: 200, not 201 (nothing is created, the upload is confirmed)
   @Post('files/uploads/:fileId/complete')
   complete(@CurrentUser() actor: IdentityContext, @Param('fileId') fileId: string) {
     return this.files.complete(actor.userId, fileId);

@@ -90,7 +90,8 @@ describe('Posts', () => {
     expect(afterUnlike.body.data).toMatchObject({ likesCount: 0, liked: false });
     await call('delete', `/posts/${postId}/saves/me`, otherId).expect(204);
     await call('delete', `/posts/${postId}/saves/me`, otherId).expect(204);
-    await call('delete', `/posts/${postId}/likes/me`, otherId).expect(404);
+    // Removing a like is idempotent (204 above); a post that does not exist is the 404.
+    await call('delete', `/posts/${'f'.repeat(24)}/likes/me`, otherId).expect(404);
   });
 });
 
