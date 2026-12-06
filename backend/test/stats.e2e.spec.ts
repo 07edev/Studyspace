@@ -24,7 +24,7 @@ async function userAt(iso: string, extra: { status?: AccountStatus; role?: Role 
 beforeAll(async () => {
   // Isolate StatsRegistry contract tests from real domain contributors (tested in admin-places.e2e.spec.ts).
   env = await startEnv({
-    overrides: [{ provide: PlacesStatsContributor, useValue: { onModuleInit: () => undefined } }],
+    overrides: [{ provide: PlacesStatsContributor, useValue: { onModuleInit: () => undefined, registerPendingSuggestionsCounter: () => undefined } }],
   });
   reader = await env.createUser({ role: Role.ADMIN, permissions: [{ module: 'STATISTICS', actions: ['READ'] }] });
 });
