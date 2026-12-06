@@ -17,13 +17,18 @@ import { SuggestionDetailPage } from '../features/suggestions/SuggestionDetailPa
 import { SuggestionsPage } from '../features/suggestions/SuggestionsPage';
 import { UserDetailPage } from '../features/users/UserDetailPage';
 import { UsersPage } from '../features/users/UsersPage';
-import { PendingPage } from '../pages/PendingPage';
+import {
+  CommentsAdminPage,
+  DocumentsAdminPage,
+  PostsAdminPage,
+  ReportsAdminPage,
+} from '../features/content/ContentPages';
 
 /**
  * The single list of Web Admin pages. Adding a page = adding one entry here; the menu, the route
  * and the permission check all come from it. Do not edit other people's entries.
  *
- * - `element`: the page. Until it is built it is a <PendingPage>; the owner replaces it.
+ * - `element`: the page (`pages/PendingPage` is there for a page that is planned but not built yet).
  * - `extraRoutes`: detail pages of the same module (e.g. `users/:userId`), same permission.
  */
 export type AdminPage = {
@@ -38,9 +43,6 @@ export type AdminPage = {
   extraRoutes?: { path: string; element: ReactNode }[];
 };
 
-const pending = (id: string, owner: AdminPage['owner'], title: string, needs?: string) => (
-  <PendingPage id={id} owner={owner} title={title} needs={needs} />
-);
 
 export const adminPages: AdminPage[] = [
   {
@@ -89,22 +91,22 @@ export const adminPages: AdminPage[] = [
   {
     id: 'ADM-16', path: 'posts', label: 'Bài viết', group: 'Cộng đồng', icon: FileText,
     access: { module: 'POSTS', action: 'READ' }, owner: 'TV3',
-    element: pending('ADM-16', 'TV3', 'Quản lý bài viết'),
+    element: <PostsAdminPage />,
   },
   {
     id: 'ADM-17', path: 'comments', label: 'Bình luận', group: 'Cộng đồng', icon: MessageSquare,
     access: { module: 'COMMENTS', action: 'READ' }, owner: 'TV3',
-    element: pending('ADM-17', 'TV3', 'Quản lý bình luận'),
+    element: <CommentsAdminPage />,
   },
   {
     id: 'ADM-18', path: 'documents', label: 'Tài liệu', group: 'Cộng đồng', icon: BookOpen,
     access: { module: 'DOCUMENTS', action: 'READ' }, owner: 'TV3',
-    element: pending('ADM-18', 'TV3', 'Danh sách tài liệu'),
+    element: <DocumentsAdminPage />,
   },
   {
     id: 'ADM-22', path: 'reports', label: 'Báo cáo', group: 'Cộng đồng', icon: Flag,
     access: { module: 'REPORTS', action: 'READ' }, owner: 'TV3',
-    element: pending('ADM-22', 'TV3', 'Danh sách báo cáo'),
+    element: <ReportsAdminPage />,
   },
   {
     id: 'ADM-25', path: 'audit-logs', label: 'Nhật ký quản trị', group: 'Hệ thống', icon: History,

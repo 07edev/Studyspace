@@ -202,7 +202,7 @@ describe('before TV2/TV3 are connected', () => {
     await bare.close();
   });
 
-  test('taxonomy and avatar changes answer 503 instead of trusting unchecked ids', async () => {
+  test('taxonomy answers 503 while unconnected and an unknown avatar file is refused, never trusted', async () => {
     const id = await bare.createUser();
     const send = (body: object) =>
       request(bare.app.getHttpServer())
@@ -213,8 +213,9 @@ describe('before TV2/TV3 are connected', () => {
     expect(taxonomy.status).toBe(503);
     expect(taxonomy.body.error.code).toBe('TAXONOMY_NOT_CONNECTED');
     const avatar = await send({ avatarFileId: ID_A });
-    expect(avatar.status).toBe(503);
-    expect(avatar.body.error.code).toBe('FILE_SERVICE_NOT_CONNECTED');
+    // The upload service is connected now: an unknown file is refused as not ready (no longer 503).
+    expect(avatar.status).toBe(409);
+    expect(avatar.body.error.code).toBe('FILE_NOT_READY');
     // Plain profile fields still work.
     expect((await send({ bio: 'ok' })).status).toBe(200);
   });
