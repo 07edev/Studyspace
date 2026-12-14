@@ -1,73 +1,60 @@
 import { Injectable } from '@nestjs/common';
-import { ApiException } from '../../common/api-error';
 import type { IdentityContext } from '../../common/identity';
-import { CommentsService } from '../comments/comments.service';
-import { DocumentsService } from '../documents/documents.service';
-import { PostsService } from '../posts/posts.service';
 import { ReportTargetType } from './report.schema';
 
-export abstract class ReportableTargetRef {
-  abstract ownerId(type: ReportTargetType, targetId: string): Promise<string>;
-  abstract version(type: ReportTargetType, targetId: string): Promise<number>;
-  abstract takeDown(
-    type: ReportTargetType,
-    targetId: string,
-    actor: IdentityContext,
-    reason: string,
-    expectedVersion: number,
-    requestId: string,
-  ): Promise<void>;
+/**
+ * ModerationTargetAction (report section 9.3): how a report reaches the domain that owns its target.
+ * TV3 never writes places/reviews/users itself. Each owner registers ONE handler for its target
+ * type from its own module, the same way StatsRegistry works:
+ *
+ *   constructor(private readonly reportTargets: ReportTargetRegistry) {}
+ *   onModuleInit() {
+ *     this.reportTargets.register(ReportTargetType.REVIEW, {
+ *       resolve: async id => ({ ownerId: ..., version: ... }),     // throw 404 if not reportable
+ *       takeDown: async input => this.reviews.moderate(...),       // HIDE_CONTENT / REMOVE_CONTENT
+ *     });
+ *   }
+ *
+ * A target type without a handler answers 422 TARGET_NOT_REPORTABLE instead of storing a report
+ * nobody can act on.
+ */
+export type ReportTargetInfo = {
+  /** User who owns the content (receives WARN_USER, is suspended by SUSPEND_USER). */
+  ownerId?: string;
+  /** Current version of the target, shown to the moderator and used for CAS by the owner. */
+  version?: number;
+  /** Small, already-redacted summary for the moderator (e.g. { title, status }). */
+  summary?: Record<string, unknown>;
+};
+
+export type TakeDownInput = {
+  targetId: string;
+  actor: IdentityContext;
+  reason: string;
+  requestId: string;
+  /** true for REMOVE_CONTENT. Owners without a separate "remove" may hide instead. */
+  remove: boolean;
+};
+
+export interface ReportTargetHandler {
+  /** Must throw ApiException(404, 'NOT_FOUND') when the target does not exist or is not public. */
+  resolve(targetId: string): Promise<ReportTargetInfo>;
+  /** Admin view of the target in any status (ADM-23). Falls back to `resolve` when omitted. */
+  describe?(targetId: string): Promise<ReportTargetInfo>;
+  /** Owner-side moderation for HIDE_CONTENT / REMOVE_CONTENT. Omit when the target has no content. */
+  takeDown?(input: TakeDownInput): Promise<void>;
 }
 
 @Injectable()
-export class Tv3ReportableTargetRef extends ReportableTargetRef {
-  constructor(
-    private readonly posts: PostsService,
-    private readonly comments: CommentsService,
-    private readonly documents: DocumentsService,
-  ) {
-    super();
+export class ReportTargetRegistry {
+  private readonly handlers = new Map<ReportTargetType, ReportTargetHandler>();
+
+  register(type: ReportTargetType, handler: ReportTargetHandler) {
+    if (this.handlers.has(type)) throw new Error(`Report target "${type}" is already registered.`);
+    this.handlers.set(type, handler);
   }
 
-  ownerId(type: ReportTargetType, targetId: string) {
-    if (type === ReportTargetType.POST) return this.posts.reportableOwner(targetId);
-    if (type === ReportTargetType.COMMENT) return this.comments.reportableOwner(targetId);
-    if (type === ReportTargetType.DOCUMENT) return this.documents.reportableOwner(targetId);
-    throw new ApiException(422, 'REPORT_TARGET_UNSUPPORTED', 'Loại nội dung này chưa thể báo cáo.');
-  }
-
-  version(type: ReportTargetType, targetId: string) {
-    if (type === ReportTargetType.POST) return this.posts.moderationVersion(targetId);
-    if (type === ReportTargetType.COMMENT) return this.comments.moderationVersion(targetId);
-    if (type === ReportTargetType.DOCUMENT) return this.documents.moderationVersion(targetId);
-    throw new ApiException(422, 'REPORT_TARGET_UNSUPPORTED', 'Loại nội dung này chưa thể kiểm duyệt.');
-  }
-
-  async takeDown(
-    type: ReportTargetType,
-    targetId: string,
-    actor: IdentityContext,
-    reason: string,
-    expectedVersion: number,
-    requestId: string,
-  ) {
-    if (type === ReportTargetType.POST) {
-      await this.posts.moderate(actor, targetId, { action: 'HIDE', reason, expectedVersion }, requestId);
-      return;
-    }
-    if (type === ReportTargetType.COMMENT) {
-      await this.comments.moderate(actor, targetId, { action: 'HIDE', reason, expectedVersion }, requestId);
-      return;
-    }
-    if (type === ReportTargetType.DOCUMENT) {
-      await this.documents.moderate(
-        actor,
-        targetId,
-        { action: 'HIDE', reason, expectedVersion },
-        requestId,
-      );
-      return;
-    }
-    throw new ApiException(422, 'REPORT_TARGET_UNSUPPORTED', 'Loại nội dung này chưa thể kiểm duyệt.');
+  get(type: ReportTargetType): ReportTargetHandler | undefined {
+    return this.handlers.get(type);
   }
 }

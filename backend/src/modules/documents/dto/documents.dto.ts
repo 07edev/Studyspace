@@ -1,6 +1,6 @@
 import { Transform, Type } from 'class-transformer';
 import {
-  Equals, IsEnum, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateIf,
+  IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateIf,
 } from 'class-validator';
 import { PageQuery } from '../../../common/utils/page';
 import { DocumentFormat, DocumentStatus, DocumentVisibility } from '../document.schema';
@@ -30,7 +30,8 @@ export class DocumentWriteDto {
   @IsEnum(DocumentVisibility)
   visibility: DocumentVisibility;
 
-  @Equals(true)
+  // Must be true; checked in DocumentsService so the client gets COPYRIGHT_CONFIRMATION_REQUIRED.
+  @IsBoolean()
   shareRightsConfirmed: boolean;
 }
 

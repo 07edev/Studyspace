@@ -10,6 +10,7 @@ import { AuditModule } from '../audit/audit.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { FilesModule } from '../files/files.module';
+import { AuthorsModule } from '../authors/authors.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { FilesModule } from '../files/files.module';
     FilesModule,
     AuditModule,
     OutboxModule,
+    AuthorsModule,
   ],
   controllers: [PostsController, AdminPostsController],
   providers: [PostsService],

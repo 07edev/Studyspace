@@ -1,20 +1,26 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import type { HydratedDocument, Types } from 'mongoose';
 
+// Notification.type in the G1 data dictionary.
 export enum NotificationType {
-  POST_INTERACTION = 'POST_INTERACTION',
-  POST_RESULT = 'POST_RESULT',
+  SUGGESTION_RESULT = 'SUGGESTION_RESULT',
   DOCUMENT_RESULT = 'DOCUMENT_RESULT',
   REPORT_RESULT = 'REPORT_RESULT',
+  POST_INTERACTION = 'POST_INTERACTION',
   ADMIN_MESSAGE = 'ADMIN_MESSAGE',
   SYSTEM = 'SYSTEM',
 }
 
+// Where the app navigates when a notification is opened.
 export enum NotificationTargetType {
   POST = 'POST',
   COMMENT = 'COMMENT',
   DOCUMENT = 'DOCUMENT',
   REPORT = 'REPORT',
+  PLACE = 'PLACE',
+  REVIEW = 'REVIEW',
+  SUGGESTION = 'SUGGESTION',
+  USER = 'USER',
 }
 
 @Schema({ collection: 'notifications', timestamps: true })
@@ -25,7 +31,7 @@ export class Notification {
   @Prop({ type: String, enum: Object.values(NotificationType), required: true })
   type: NotificationType;
 
-  @Prop({ required: true, trim: true, maxlength: 120 })
+  @Prop({ required: true, trim: true, maxlength: 200 })
   title: string;
 
   @Prop({ required: true, trim: true, maxlength: 1000 })

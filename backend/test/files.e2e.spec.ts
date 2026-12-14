@@ -126,8 +126,10 @@ describe('Uploads', () => {
       fileName: 'notes.pdf',
       contentType: 'application/pdf',
       sizeBytes: 100,
-    }).expect(422);
-    await initAvatar(owner, 10_000_001).expect(422);
+    }).expect(415).expect(res => expect(res.body.error.code).toBe('FILE_TYPE_UNSUPPORTED'));
+    await initAvatar(owner, 10_000_001)
+      .expect(413)
+      .expect(res => expect(res.body.error.code).toBe('FILE_TOO_LARGE'));
 
     storage.configured = false;
     await initAvatar(owner).expect(503);
@@ -169,5 +171,8 @@ describe('Uploads', () => {
     await call('get', `/files/uploads/${init.body.data.id}`, other).expect(404);
     await call('delete', `/files/uploads/${init.body.data.id}`, other).expect(404);
     expect(storage.objects.size).toBe(1);
+    await call('get', '/files/000000000000000000000000/access', owner)
+      .expect(404)
+      .expect(res => expect(res.body.error.code).toBe('NOT_FOUND'));
   });
 });

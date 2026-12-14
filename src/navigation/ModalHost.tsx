@@ -51,7 +51,7 @@ function presentation(
     case 'document-editor':
       return { title: 'Chia sẻ tài liệu', size: 'F' };
     case 'post-comments':
-      return { title: 'Bình luận', size: 'L' };
+      return { title: 'Chi tiết bài viết', size: 'F' };
     case 'report-content':
       return { title: 'Báo cáo nội dung', size: 'L' };
     case 'document-detail':

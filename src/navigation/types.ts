@@ -32,7 +32,8 @@ export type ModalRoute =
   | { name: 'post-editor'; postId?: string }
   | { name: 'document-editor' }
   | { name: 'post-comments'; postId: string }
-  | { name: 'report-content'; targetType: 'POST' | 'COMMENT' | 'DOCUMENT'; targetId: string }
+  // U54 (TV3). TV2 opens it for PLACE/REVIEW, TV1 for USER.
+  | { name: 'report-content'; targetType: 'PLACE' | 'REVIEW' | 'POST' | 'COMMENT' | 'DOCUMENT' | 'USER'; targetId: string }
   | { name: 'document-detail'; documentId: string }
   // U46 edit profile / U05 complete profile right after sign-up.
   | { name: 'profile-edit'; mode?: 'edit' | 'complete' }

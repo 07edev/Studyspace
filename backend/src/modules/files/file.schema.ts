@@ -45,7 +45,8 @@ export class FileAsset {
   @Prop({ type: String, enum: Object.values(FileStatus), default: FileStatus.INITIATED, index: true })
   status: FileStatus;
 
-  @Prop({ type: Date, index: true })
+  // TTL index below (schema.index); a second `index: true` here would stop the TTL from being created.
+  @Prop({ type: Date })
   expiresAt?: Date;
 
   @Prop({ type: Date })

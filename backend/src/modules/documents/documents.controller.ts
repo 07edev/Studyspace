@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, HttpCode, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, OptionalAuth } from '../../common/decorators/auth.decorators';
 import type { IdentityContext } from '../../common/identity';
@@ -40,6 +40,7 @@ export class DocumentsController {
   }
 
   @OptionalAuth()
+  @HttpCode(200)
   @Post('documents/:documentId/download-access')
   download(@Param('documentId') documentId: string, @CurrentUser() actor?: IdentityContext) {
     return this.documents.downloadAccess(documentId, actor);

@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { Role } from '../src/common/enums';
 import { startEnv, type TestEnv } from './helpers';
 
 let env: TestEnv;
@@ -80,17 +81,24 @@ describe('Posts', () => {
     await call('put', `/posts/${postId}/saves/me`, otherId).expect(200);
 
     const detail = await call('get', `/posts/${postId}`, otherId).expect(200);
-    expect(detail.body.data).toMatchObject({ likesCount: 1, liked: true, saved: true });
+    expect(detail.body.data).toMatchObject({
+      likesCount: 1,
+      isLiked: true,
+      isSaved: true,
+      author: { id: authorId, displayName: expect.any(String) },
+    });
     const saved = await call('get', '/users/me/saved-posts', otherId).expect(200);
     expect(saved.body.data.items.map((post: { id: string }) => post.id)).toContain(postId);
 
     await call('delete', `/posts/${postId}/likes/me`, otherId).expect(204);
     await call('delete', `/posts/${postId}/likes/me`, otherId).expect(204);
     const afterUnlike = await call('get', `/posts/${postId}`, otherId).expect(200);
-    expect(afterUnlike.body.data).toMatchObject({ likesCount: 0, liked: false });
+    expect(afterUnlike.body.data).toMatchObject({ likesCount: 0, isLiked: false });
     await call('delete', `/posts/${postId}/saves/me`, otherId).expect(204);
     await call('delete', `/posts/${postId}/saves/me`, otherId).expect(204);
-    await call('delete', `/posts/${postId}/likes/me`, otherId).expect(404);
+    // NOT_FOUND is for a post that does not exist (or is not public), never for "already unliked".
+    await call('delete', '/posts/000000000000000000000000/likes/me', otherId).expect(404);
+    await call('put', '/posts/000000000000000000000000/saves/me', otherId).expect(404);
   });
 });
 
@@ -158,5 +166,81 @@ describe('Comments', () => {
       parentId: root.body.data.id,
     }).expect(422);
     await call('post', `/posts/${postA.body.data.id}/comments`, undefined, { content: 'Guest' }).expect(401);
+  });
+});
+
+describe('Admin moderation (ADM-16/17, A35–A40)', () => {
+  it('hides and restores posts and comments with reasons, state checks and thread context', async () => {
+    const moderatorId = await env.createUser({
+      role: Role.ADMIN,
+      permissions: [
+        { module: 'POSTS', actions: ['READ', 'MODERATE'] },
+        { module: 'COMMENTS', actions: ['READ', 'MODERATE'] },
+      ],
+    });
+    const readerId = await env.createUser({
+      role: Role.ADMIN,
+      permissions: [{ module: 'POSTS', actions: ['READ'] }],
+    });
+    const post = await call('post', '/posts', authorId, {
+      title: 'Moderated post title',
+      content: 'Moderated post content.',
+      category: 'Hỏi đáp',
+      status: 'PUBLISHED',
+    }).expect(201);
+    const postId = post.body.data.id as string;
+    const root = await call('post', `/posts/${postId}/comments`, otherId, { content: 'Spam link here' }).expect(201);
+    const rootId = root.body.data.id as string;
+    const reply = await call('post', `/posts/${postId}/comments`, authorId, {
+      content: 'Please remove it', parentId: rootId,
+    }).expect(201);
+
+    // A35 list/detail with filters.
+    const list = await call('get', `/admin/posts?q=Moderated&authorId=${authorId}&status=PUBLISHED`, readerId).expect(200);
+    expect(list.body.data.items.map((p: { id: string }) => p.id)).toEqual([postId]);
+    expect((await call('get', `/admin/posts/${postId}`, readerId).expect(200)).body.data.author.id).toBe(authorId);
+    await call('patch', `/admin/posts/${postId}/moderation`, readerId, {
+      action: 'HIDE', reason: 'Readers cannot moderate.',
+    }).expect(403);
+
+    // A37 before A36: RESTORE of a published post is an invalid transition.
+    await call('patch', `/admin/posts/${postId}/moderation`, moderatorId, {
+      action: 'RESTORE', reason: 'Nothing to restore yet.',
+    }).expect(409).expect(res => expect(res.body.error.code).toBe('INVALID_STATE_TRANSITION'));
+    await call('patch', `/admin/posts/${postId}/moderation`, moderatorId, { action: 'HIDE', reason: 'short' }).expect(422);
+    const hidden = await call('patch', `/admin/posts/${postId}/moderation`, moderatorId, {
+      action: 'HIDE', reason: 'Vi phạm quy định cộng đồng.',
+    }).expect(200);
+    expect(hidden.body.data.status).toBe('HIDDEN');
+    await call('get', `/posts/${postId}`).expect(404);
+    await call('post', `/posts/${postId}/comments`, otherId, { content: 'On a hidden post' }).expect(404);
+    await call('patch', `/admin/posts/${postId}/moderation`, moderatorId, {
+      action: 'RESTORE', reason: 'Đã xác minh lại nội dung.', expectedVersion: 1,
+    }).expect(409).expect(res => expect(res.body.error.code).toBe('VERSION_CONFLICT'));
+    await call('patch', `/admin/posts/${postId}/moderation`, moderatorId, {
+      action: 'RESTORE', reason: 'Đã xác minh lại nội dung.',
+    }).expect(200);
+
+    // A38: comment detail carries its thread context.
+    const comments = await call('get', `/admin/comments?q=spam&postId=${postId}&status=PUBLISHED`, moderatorId).expect(200);
+    expect(comments.body.data.items.map((c: { id: string }) => c.id)).toEqual([rootId]);
+    const replyDetail = await call('get', `/admin/comments/${reply.body.data.id}`, moderatorId).expect(200);
+    expect(replyDetail.body.data).toMatchObject({
+      post: { id: postId, status: 'PUBLISHED' },
+      parent: { id: rootId },
+      author: { id: authorId },
+    });
+    // A39/A40
+    await call('patch', `/admin/comments/${rootId}/moderation`, moderatorId, {
+      action: 'HIDE', reason: 'Bình luận chứa liên kết rác.',
+    }).expect(200);
+    expect((await call('get', `/posts/${postId}`).expect(200)).body.data.commentsCount).toBe(1);
+    await call('patch', `/admin/comments/${rootId}/moderation`, moderatorId, {
+      action: 'HIDE', reason: 'Bình luận chứa liên kết rác.',
+    }).expect(409);
+    await call('patch', `/admin/comments/${rootId}/moderation`, moderatorId, {
+      action: 'RESTORE', reason: 'Khôi phục sau khi xem xét.',
+    }).expect(200);
+    expect((await call('get', `/posts/${postId}`).expect(200)).body.data.commentsCount).toBe(2);
   });
 });

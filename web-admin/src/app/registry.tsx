@@ -12,8 +12,10 @@ import { UserDetailPage } from '../features/users/UserDetailPage';
 import { UsersPage } from '../features/users/UsersPage';
 import {
   CommentsAdminPage,
+  DocumentReviewPage,
   DocumentsAdminPage,
   PostsAdminPage,
+  ReportDetailPage,
   ReportsAdminPage,
 } from '../features/content/ContentPages';
 import { PendingPage } from '../pages/PendingPage';
@@ -92,11 +94,13 @@ export const adminPages: AdminPage[] = [
     id: 'ADM-18', path: 'documents', label: 'Tài liệu', group: 'Cộng đồng', icon: BookOpen,
     access: { module: 'DOCUMENTS', action: 'READ' }, owner: 'TV3',
     element: <DocumentsAdminPage />,
+    extraRoutes: [{ path: 'documents/:documentId', element: <DocumentReviewPage /> }], // ADM-19
   },
   {
     id: 'ADM-22', path: 'reports', label: 'Báo cáo', group: 'Cộng đồng', icon: Flag,
     access: { module: 'REPORTS', action: 'READ' }, owner: 'TV3',
     element: <ReportsAdminPage />,
+    extraRoutes: [{ path: 'reports/:reportId', element: <ReportDetailPage /> }], // ADM-23
   },
   {
     id: 'ADM-25', path: 'audit-logs', label: 'Nhật ký quản trị', group: 'Hệ thống', icon: History,
