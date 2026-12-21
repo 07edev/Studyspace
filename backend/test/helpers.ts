@@ -96,7 +96,7 @@ export type TestEnv = {
     noProfile?: boolean;
     password?: string;
   }) => Promise<string>;
-  // Last OTP the dev mail service "sent".
+  // Last OTP the test mail double captured.
   otp: (address: string, purpose: string) => string | undefined;
   users: Model<User>;
   sessions: Model<Session>;

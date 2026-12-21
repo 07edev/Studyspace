@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import type { DashboardStats } from '@contracts/admin';
+import { useModals } from '../../app/modalStack';
 import { PermissionGate } from '../../auth/guards';
 import type { Access } from '../../auth/permissions';
 import { queryKeys, useApiQuery } from '../../lib/query';
@@ -11,14 +11,15 @@ const nf = new Intl.NumberFormat('vi-VN');
 const DAY_OPTIONS = [{ value: 7, label: '7 ngày' }, { value: 30, label: '30 ngày' }, { value: 90, label: '90 ngày' }];
 
 // A number that other teams own is absent until they are connected: shown as a dash, never as 0.
-function Kpi({ label, value, note, to, access }: { label: string; value?: number; note?: string; to?: string; access?: Access }) {
+function Kpi({ label, value, note, queue, access }: { label: string; value?: number; note?: string; queue?: string; access?: Access }) {
+  const { open } = useModals();
   return (
     <div className="kpi">
       <span className="muted">{label}</span>
       <strong aria-label={value === undefined ? `${label}: chưa có số liệu` : undefined}>{value === undefined ? '—' : nf.format(value)}</strong>
       {value === undefined ? <span className="kpi-note">Chưa kết nối</span> : note && <span className="kpi-note">{note}</span>}
-      {to && access && value !== undefined && (
-        <PermissionGate access={access}><Link to={to}>Xem danh sách</Link></PermissionGate>
+      {queue && access && value !== undefined && (
+        <PermissionGate access={access}><Button variant="secondary" small onClick={() => open('queue', queue)} aria-label={`Xử lý: ${label}`}>Xử lý ngay</Button></PermissionGate>
       )}
     </div>
   );
@@ -74,9 +75,9 @@ export function DashboardPage() {
       <section className={query.isPlaceholderData || query.isFetching ? 'viz-stale' : undefined}>
         <h2>Cần xử lý</h2>
         <div className="stat-grid">
-          <Kpi label="Đề xuất địa điểm chờ duyệt" value={stats.pendingSuggestions} to="/place-suggestions" access={{ module: 'SUGGESTIONS', action: 'READ' }} />
-          <Kpi label="Tài liệu chờ duyệt" value={stats.pendingDocuments} to="/documents" access={{ module: 'DOCUMENTS', action: 'READ' }} />
-          <Kpi label="Báo cáo đang mở" value={stats.openReports} to="/reports" access={{ module: 'REPORTS', action: 'READ' }} />
+          <Kpi label="Đề xuất địa điểm chờ duyệt" value={stats.pendingSuggestions} queue="suggestions" access={{ module: 'SUGGESTIONS', action: 'READ' }} />
+          <Kpi label="Tài liệu chờ duyệt" value={stats.pendingDocuments} queue="documents" access={{ module: 'DOCUMENTS', action: 'READ' }} />
+          <Kpi label="Báo cáo đang mở" value={stats.openReports} queue="reports" access={{ module: 'REPORTS', action: 'READ' }} />
         </div>
       </section>
 

@@ -28,7 +28,9 @@ import {
   Checkbox,
   Chip,
   ConfirmProvider,
+  FormError,
   PagedList,
+  SelectableRow,
   SelectField,
   ToastProvider,
   UploadPicker,
@@ -270,6 +272,36 @@ describe('form controls', () => {
     });
     expect(text()).toContain('Chọn một mục');
     expect(text()).toContain('Vui lòng chọn.');
+  });
+
+  test('FormError announces its message and renders nothing without one', async () => {
+    await act(async () => {
+      tree = ReactTestRenderer.create(<FormError>{undefined}</FormError>);
+    });
+    expect(tree.toJSON()).toBeNull();
+    await act(async () => tree.update(<FormError>Sai mật khẩu.</FormError>));
+    expect(text()).toContain('Sai mật khẩu.');
+    expect(tree.root.findAll(n => n.props?.accessibilityLiveRegion === 'polite').length).toBeGreaterThan(0);
+  });
+
+  test('SelectableRow exposes the right state for its role and can be locked', async () => {
+    const taps: string[] = [];
+    await act(async () => {
+      tree = ReactTestRenderer.create(
+        <>
+          <SelectableRow role="radio" label="Gần nhất" description="Theo vị trí" selected onPress={() => taps.push('near')} />
+          <SelectableRow role="checkbox" label="Giờ mở cửa" selected={false} disabled onPress={() => taps.push('hours')} />
+        </>,
+      );
+    });
+    const radio = byLabel('Gần nhất', 'radio');
+    expect(radio.props.accessibilityState).toEqual({ selected: true, disabled: false });
+    expect(text()).toContain('Theo vị trí');
+    await act(async () => radio.props.onPress());
+    expect(taps).toEqual(['near']);
+    const locked = byLabel('Giờ mở cửa', 'checkbox');
+    expect(locked.props.accessibilityState).toEqual({ checked: false, disabled: true });
+    expect(locked.props.disabled).toBe(true);
   });
 
   test('Chip is a button only when it has an action', async () => {

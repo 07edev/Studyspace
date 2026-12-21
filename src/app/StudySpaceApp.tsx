@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'react-native';
 import { DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ExploreProvider } from '../features/places/ExploreContext';
 import { WelcomeScreen } from '../features/welcome/WelcomeScreen';
 import { AppTabs } from '../navigation/AppTabs';
 import { ModalCoordinator, useModal } from '../navigation/ModalCoordinator';
@@ -10,6 +11,8 @@ import { AuthGateProvider } from '../shared/auth/AuthGate';
 import { AuthProvider, useSession } from '../shared/auth/AuthProvider';
 import type { SessionManager } from '../shared/auth/sessionManager';
 import { QueryProvider } from '../shared/query';
+import { openRealtimeSocket, RealtimeSync } from '../shared/realtime/RealtimeSync';
+import type { RealtimeSocket } from '../shared/realtime/realtimeClient';
 import { colors } from '../shared/theme/tokens';
 import { ConfirmProvider, LoadingState, Screen, ToastProvider } from '../shared/ui';
 
@@ -26,21 +29,31 @@ const theme = {
   },
 };
 
-// `session` is only injected by tests; the app builds the real one (Keychain + API).
-export default function StudySpaceApp({ session }: { session?: SessionManager }) {
+// `session` and `createSocket` are only injected by tests; the app builds the real ones. An injected
+// session without a socket runs without realtime.
+export default function StudySpaceApp({
+  session,
+  createSocket = session ? undefined : openRealtimeSocket,
+}: {
+  session?: SessionManager;
+  createSocket?: () => RealtimeSocket;
+}) {
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="dark-content" />
       <ToastProvider>
         <AuthProvider manager={session}>
           <QueryProvider>
-            <ConfirmProvider>
-              <ModalCoordinator>
-                <AuthGateProvider>
-                  <Shell />
-                </AuthGateProvider>
-              </ModalCoordinator>
-            </ConfirmProvider>
+            {createSocket && <RealtimeSync createSocket={createSocket} />}
+            <ExploreProvider>
+              <ConfirmProvider>
+                <ModalCoordinator>
+                  <AuthGateProvider>
+                    <Shell />
+                  </AuthGateProvider>
+                </ModalCoordinator>
+              </ConfirmProvider>
+            </ExploreProvider>
           </QueryProvider>
         </AuthProvider>
       </ToastProvider>

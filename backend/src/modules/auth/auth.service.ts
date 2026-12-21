@@ -69,6 +69,19 @@ export class AuthService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
+  private async sendOtpOrDiscard(
+    to: { email?: string; phone?: string },
+    purpose: string,
+    issued: { code: string; challengeId: string },
+  ) {
+    try {
+      await this.mail.sendOtp(to, purpose, issued.code);
+    } catch (error) {
+      await this.otp.discard(issued.challengeId).catch(() => undefined);
+      throw error;
+    }
+  }
+
   // ---------- registration & email verification ----------
 
   async register(dto: AuthRegister) {
@@ -122,7 +135,7 @@ export class AuthService {
       throw error;
     }
     const issued = await this.otp.issue({ purpose: EMAIL_VERIFY, emailNormalized: email });
-    await this.mail.sendOtp({ email }, EMAIL_VERIFY, issued.code);
+    await this.sendOtpOrDiscard({ email }, EMAIL_VERIFY, issued);
     return {
       email,
       status: AccountStatus.PENDING_VERIFICATION,
@@ -151,7 +164,7 @@ export class AuthService {
     // Same answer whether or not the account exists (no account enumeration).
     if (user?.status === AccountStatus.PENDING_VERIFICATION) {
       const issued = await this.otp.issue({ purpose: EMAIL_VERIFY, emailNormalized: email });
-      await this.mail.sendOtp({ email }, EMAIL_VERIFY, issued.code);
+      await this.sendOtpOrDiscard({ email }, EMAIL_VERIFY, issued);
     }
     return message('Nếu email hợp lệ, mã xác minh mới đã được gửi.');
   }
@@ -310,7 +323,7 @@ export class AuthService {
         emailNormalized: email,
         userId: String(user._id),
       });
-      await this.mail.sendOtp({ email }, PASSWORD_RESET, issued.code);
+      await this.sendOtpOrDiscard({ email }, PASSWORD_RESET, issued);
     }
     // Identical response for unknown emails.
     return message('Nếu email hợp lệ, mã đặt lại mật khẩu đã được gửi.');
@@ -439,7 +452,7 @@ export class AuthService {
       userId: String(user._id),
       target: `${dto.channel}:${value}`,
     });
-    await this.mail.sendOtp(email ? { email: value } : { phone: value }, CONTACT_CHANGE, issued.code);
+    await this.sendOtpOrDiscard(email ? { email: value } : { phone: value }, CONTACT_CHANGE, issued);
     return {
       challengeId: issued.challengeId,
       deliveryChannel: dto.channel,

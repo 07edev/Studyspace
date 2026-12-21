@@ -3,14 +3,14 @@ import request from 'supertest';
 import { Model } from 'mongoose';
 import { AdminStatus, Role } from '../src/common/enums';
 import { AuditLog } from '../src/modules/audit/audit-log.schema';
-import { DevMailService, MailService } from '../src/modules/auth/mail.service';
+import { MailService, TestMailService } from '../src/modules/auth/mail.service';
 import { AdminProfile } from '../src/modules/identity/schemas/admin-profile.schema';
 import { startEnv, type TestEnv } from './helpers';
 
 let env: TestEnv;
 let audit: Model<AuditLog>;
 let profiles: Model<AdminProfile>;
-let mail: DevMailService;
+let mail: TestMailService;
 const http = () => request(env.app.getHttpServer());
 type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
 const call = (method: Method, path: string, userId?: string, body?: object) => {
@@ -26,7 +26,7 @@ beforeAll(async () => {
   env = await startEnv();
   audit = env.app.get(getModelToken(AuditLog.name));
   profiles = env.app.get(getModelToken(AdminProfile.name));
-  mail = env.app.get(MailService) as DevMailService;
+  mail = env.app.get(MailService) as TestMailService;
   root = await env.createUser({ role: Role.SUPER_ADMIN });
 });
 afterAll(() => env.close());

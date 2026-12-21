@@ -84,8 +84,10 @@ export class AdminUsersService {
 
   async detail(id: string) {
     const user = await this.mustFind(id);
-    const counts = await Promise.all(CONTENT_KINDS.map(kind => this.content.count(kind, id)));
-    const [postCount, documentCount, reviewCount, suggestionCount] = counts;
+    // Keyed by kind, never by position: teams add kinds (TV2 added reports) and the order changes.
+    const counts = Object.fromEntries(
+      await Promise.all(CONTENT_KINDS.map(async kind => [kind, await this.content.count(kind, id)] as const)),
+    ) as Record<ContentKind, number | undefined>;
     const history = await this.logs
       .find({ resourceType: 'user', resourceId: id, action: { $in: USER_MODERATION_ACTIONS } })
       .sort({ createdAt: -1 })
@@ -93,10 +95,11 @@ export class AdminUsersService {
     return {
       user: toAdminUserView(user),
       // A count is left out while the team that owns that data is not connected yet.
-      ...(postCount !== undefined ? { postCount } : {}),
-      ...(documentCount !== undefined ? { documentCount } : {}),
-      ...(reviewCount !== undefined ? { reviewCount } : {}),
-      ...(suggestionCount !== undefined ? { suggestionCount } : {}),
+      ...(counts.posts !== undefined ? { postCount: counts.posts } : {}),
+      ...(counts.documents !== undefined ? { documentCount: counts.documents } : {}),
+      ...(counts.reviews !== undefined ? { reviewCount: counts.reviews } : {}),
+      ...(counts.suggestions !== undefined ? { suggestionCount: counts.suggestions } : {}),
+      ...(counts.reports !== undefined ? { reportCount: counts.reports } : {}),
       moderationHistory: history.map(toAuditEventDto),
     };
   }

@@ -103,7 +103,7 @@ test('restore drops a rejected token and remembers why', async () => {
   expect(storage.peek()).toBeNull();
 });
 
-test('restore keeps the token when the network is down so the next launch can retry', async () => {
+test('restore keeps the token when the network is down and restore() can be tried again', async () => {
   const { manager, storage } = setup(
     {
       '/auth/token/refresh': () => {
@@ -113,7 +113,7 @@ test('restore keeps the token when the network is down so the next launch can re
     'refresh-1',
   );
   await manager.restore();
-  expect(manager.getState()).toEqual({ status: 'guest' });
+  expect(manager.getState()).toEqual({ status: 'guest', restorePending: true });
   expect(storage.peek()).toBe('refresh-1');
 });
 
