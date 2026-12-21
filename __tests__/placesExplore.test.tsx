@@ -144,6 +144,40 @@ afterEach(async () => {
   await act(async () => tree?.unmount());
 });
 
+const chip = (label: string) => tree.root.findAll(n => n.props.label === label && n.props.onPress)[0];
+
+function exploreSession(first: (call: Call) => Response | undefined = () => undefined) {
+  return makeSession(call => {
+    const special = first(call);
+    if (special) {
+      return special;
+    }
+    if (call.path.startsWith('/home')) {
+      return ok({ categories: [], nearby: [], topRated: [], recentlyUpdated: [] });
+    }
+    if (call.path.startsWith('/places/facets')) {
+      return ok({ categories: [], amenities: [], customAttributes: [] });
+    }
+    if (call.path.startsWith('/locations/reverse')) {
+      return ok({ location: { lat: 20.971, lng: 105.798 }, displayText: 'Yên Xá' });
+    }
+    return ok(page([]));
+  });
+}
+
+async function openExplore(session: SessionManager) {
+  await act(async () => {
+    tree = ReactTestRenderer.create(<StudySpaceApp session={session} />);
+  });
+  await flush();
+  await pressButton('Bắt đầu khám phá');
+  const tab = tree.root.find(
+    n => n.props.route?.name === 'Explore' && typeof n.props.onPress === 'function',
+  );
+  await act(async () => tab.props.onPress());
+  await flush();
+}
+
 describe('Mobile Places & Explore (M9: USR-07, USR-08, U07-U14)', () => {
   test('guest browses Home (GET /home), opens Place Detail (U13), and hits AuthGate on Favorite', async () => {
     const { session } = makeSession(call => {
@@ -370,7 +404,7 @@ describe('Mobile Places & Explore (M9: USR-07, USR-08, U07-U14)', () => {
           displayText: '48A1 Yên Xá, Phường Thanh Liệt, Thành phố Hà Nội',
         });
       }
-      if (call.path.startsWith('/places?')) {
+      if (call.path.startsWith('/places?') || call.path.startsWith('/places/map')) {
         return ok(page([samplePlace]));
       }
       return undefined;
@@ -404,5 +438,104 @@ describe('Mobile Places & Explore (M9: USR-07, USR-08, U07-U14)', () => {
     expect(nearMeCall).toBeDefined();
     expect(nearMeCall?.path).toContain('lat=20.971');
     expect(nearMeCall?.path).toContain('lng=105.798');
+    expect(nearMeCall?.path).toContain('radiusMeters=5000');
+
+    // The map view applies the same filters as the list
+    await pressByLabel('Đang mở');
+    await pressByLabel('Chế độ bản đồ');
+    await flush();
+    const mapCall = calls.filter(c => c.path.startsWith('/places/map')).pop();
+    expect(mapCall?.path).toContain('radiusMeters=5000');
+    expect(mapCall?.path).toContain('openNow=true');
+    await pressByLabel('Chế độ danh sách');
+
+    // Turning it off removes the 5 km limit and the distance sort
+    await pressByLabel('Gần tôi');
+    await flush();
+    const lastList = calls.filter(c => c.path.startsWith('/places?')).pop();
+    expect(lastList?.path).not.toContain('radiusMeters');
+    expect(lastList?.path).toContain('sort=RECOMMENDED');
+  });
+
+  test('"Gần tôi" tapped while the location is still loading is applied once it arrives, and says when nothing is within 5 km', async () => {
+    jest.spyOn(PermissionsAndroid, 'requestMultiple').mockResolvedValue({
+      [PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION]: PermissionsAndroid.RESULTS.GRANTED,
+      [PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION]: PermissionsAndroid.RESULTS.GRANTED,
+    } as never);
+    let arrive: (pos: unknown) => void = () => undefined;
+    (NativeModules as Record<string, unknown>).DeviceMediaLocation = {
+      getCurrentPosition: jest.fn(() => new Promise(resolve => { arrive = resolve; })),
+    };
+    const { session, calls } = exploreSession();
+    await openExplore(session);
+
+    let tap: Promise<void> | undefined;
+    await act(async () => {
+      tap = chip('Đang định vị…').props.onPress();
+    });
+    await act(async () => {
+      arrive({ lat: 20.971, lng: 105.798, accuracy: 15 });
+      await tap;
+    });
+    await flush();
+    expect(calls.filter(c => c.path.startsWith('/places?')).pop()?.path).toContain('radiusMeters=5000');
+    expect(everything()).toContain('Không có địa điểm phù hợp trong 5 km');
+  });
+
+  test('filter modal reads "50.000" as 50000, refuses a reversed price range and clears a chosen level', async () => {
+    const { session, calls } = exploreSession();
+    await openExplore(session);
+    const lastList = () => calls.filter(c => c.path.startsWith('/places?')).pop()?.path ?? '';
+    const type = async (label: string, text: string) => {
+      const field = tree.root.findAll(n => n.props.label === label && n.props.onChangeText)[0];
+      await act(async () => field.props.onChangeText(text));
+    };
+
+    await act(async () => chip('Bộ lọc').props.onPress());
+    await flush();
+    await type('Giá từ (VND)', '50.000');
+    await type('Đến (VND)', '20.000');
+    await pressByLabel('Độ yên tĩnh');
+    await pressByLabel('Yên tĩnh');
+    await pressButton('Áp dụng bộ lọc');
+    expect(everything()).toContain('phải lớn hơn hoặc bằng');
+    expect(lastList()).not.toContain('minPrice');
+
+    await type('Đến (VND)', '100.000');
+    await pressButton('Áp dụng bộ lọc');
+    await flush();
+    expect(lastList()).toContain('minPrice=50000');
+    expect(lastList()).toContain('maxPrice=100000');
+    expect(lastList()).toContain('quietLevel=QUIET');
+
+    await act(async () => chip('Bộ lọc (2)').props.onPress());
+    await flush();
+    await pressByLabel('Độ yên tĩnh');
+    await pressByLabel('Bất kỳ');
+    await pressButton('Áp dụng bộ lọc');
+    await flush();
+    expect(lastList()).not.toContain('quietLevel');
+  });
+
+  test('search box and filters stay on screen while results load and when they fail', async () => {
+    let answer: (res: Response) => void = () => undefined;
+    const { session } = exploreSession(call =>
+      call.path.includes('q=loft')
+        ? (new Promise<Response>(resolve => { answer = resolve; }) as unknown as Response)
+        : undefined,
+    );
+    await openExplore(session);
+    const input = () => tree.root.findAll(n => n.props.accessibilityLabel === 'Tìm không gian học tập')[0];
+    const before = input();
+    await act(async () => before.props.onChangeText('loft'));
+    await flush();
+    // The very same input: remounting it would close the keyboard at every letter.
+    expect(input()).toBe(before);
+    expect(chip('Gần tôi')).toBeDefined();
+
+    await act(async () => answer(fail(400, 'QUERY_INVALID', 'Bộ lọc không hợp lệ.')));
+    await flush();
+    expect(everything()).toContain('Bộ lọc không hợp lệ.');
+    expect(input()).toBe(before);
   });
 });

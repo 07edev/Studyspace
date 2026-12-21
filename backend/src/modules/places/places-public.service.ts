@@ -8,11 +8,12 @@ import { TaxonomyKind } from '../taxonomy/schemas/taxonomy-item.schema';
 import { TaxonomyService } from '../taxonomy/taxonomy.service';
 import type {
   HomeQueryDto,
+  PlaceFiltersQueryDto,
   PlacesFacetsQueryDto,
   PlacesMapQueryDto,
   PlacesPublicQueryDto,
 } from './dto/places-public.dto';
-import { PlaceCategory, PlaceStatus } from './place.enums';
+import { PlaceCategory, PlaceStatus, StudySuitability } from './place.enums';
 import {
   toAttributeDefinitionDto,
   toPlaceMapFeatureDto,
@@ -26,6 +27,10 @@ import { PlaceEntity } from './schemas/place.schema';
 import { haversineMeters, isOpenNowVn } from './utils/opening-hours.util';
 
 const MAX_BBOX_SPAN_DEG = 2.0;
+// Same radius as haversineMeters, so the search circle agrees with the distance shown on the card.
+const EARTH_RADIUS_M = 6_371_000;
+// Only what ranking needs; full documents are loaded for the requested page alone.
+const RANK_FIELDS = 'location hours price ratingAverage ratingCount createdAt updatedAt';
 
 const CATEGORY_LABELS: Record<PlaceCategory, string> = {
   [PlaceCategory.CAFE]: 'Quán cà phê học tập',
@@ -206,18 +211,16 @@ export class PlacesPublicService {
     };
   }
 
-  async list(query: PlacesPublicQueryDto, userId?: string) {
-    const { page, limit, skip } = pageParams(query);
-    const hasLat = query.lat !== undefined;
-    const hasLng = query.lng !== undefined;
-    if (hasLat !== hasLng) {
+  /** Mongo filter shared by the list and the map. `openNow` depends on the clock and is applied in memory. */
+  private buildFilter(query: PlaceFiltersQueryDto): QueryFilter<PlaceEntity> {
+    if ((query.lat !== undefined) !== (query.lng !== undefined)) {
       throw new ApiException(422, 'INVALID_COORDINATES', 'Cần truyền đủ cả lat và lng.');
     }
-    if (query.sort === 'DISTANCE' && !hasLat) {
+    if (query.radiusMeters !== undefined && query.lat === undefined) {
       throw new ApiException(
         422,
         'INVALID_COORDINATES',
-        'Sắp xếp theo khoảng cách yêu cầu tọa độ lat và lng.',
+        'Lọc theo bán kính yêu cầu tọa độ lat và lng.',
       );
     }
     if (
@@ -231,8 +234,16 @@ export class PlacesPublicService {
     const filter: QueryFilter<PlaceEntity> = { status: PlaceStatus.PUBLISHED };
     if (query.category) filter.category = query.category;
     if (query.provinceCode) filter['address.provinceCode'] = query.provinceCode;
+    if (query.wardCode) filter['address.wardCode'] = query.wardCode;
     if (query.quietLevel) filter.quietLevel = query.quietLevel;
-    if (query.studySuitability) filter.studySuitability = query.studySuitability;
+    if (query.studySuitability) {
+      // A place that suits both also suits studying alone and studying in a group.
+      filter.studySuitability =
+        query.studySuitability === StudySuitability.SOLO ||
+        query.studySuitability === StudySuitability.GROUP
+          ? { $in: [query.studySuitability, StudySuitability.BOTH] }
+          : query.studySuitability;
+    }
     if (query.amenities && query.amenities.length > 0) {
       filter.amenities = { $all: query.amenities };
     }
@@ -282,29 +293,28 @@ export class PlacesPublicService {
       filter.$and = [...existingAnd, ...andClauses];
     }
 
-    const coords = hasLat ? { lat: query.lat!, lng: query.lng! } : undefined;
-    const baseFilterNoGeo = { ...filter };
-    if (coords && query.radiusMeters) {
+    // The radius is a hard limit: never widen it, even when few places match.
+    if (query.radiusMeters !== undefined) {
       filter.location = {
         $geoWithin: {
-          $centerSphere: [[coords.lng, coords.lat], query.radiusMeters / 6_378_100],
+          $centerSphere: [[query.lng!, query.lat!], query.radiusMeters / EARTH_RADIUS_M],
         },
       };
     }
+    return filter;
+  }
 
-    // Bounded progressive radius expansion when internal spatial query returns sparse results (< 5)
-    if (coords && query.radiusMeters && query.radiusMeters < 20_000) {
-      const initialCount = await this.places.countDocuments(filter);
-      if (initialCount < 5) {
-        const expanded = Math.min(query.radiusMeters * 2, 25_000);
-        filter.location = {
-          $geoWithin: {
-            $centerSphere: [[coords.lng, coords.lat], expanded / 6_378_100],
-          },
-        };
-      }
+  async list(query: PlacesPublicQueryDto, userId?: string) {
+    const { page, limit, skip } = pageParams(query);
+    const filter = this.buildFilter(query);
+    const coords = query.lat !== undefined ? { lat: query.lat, lng: query.lng! } : undefined;
+    if (query.sort === 'DISTANCE' && !coords) {
+      throw new ApiException(
+        422,
+        'INVALID_COORDINATES',
+        'Sắp xếp theo khoảng cách yêu cầu tọa độ lat và lng.',
+      );
     }
-    void baseFilterNoGeo;
 
     const effectiveSort = query.sort ?? 'RECOMMENDED';
     const needsInMemoryRanking =
@@ -313,9 +323,13 @@ export class PlacesPublicService {
       effectiveSort === 'DISTANCE' ||
       effectiveSort === 'PRICE_ASC';
 
-    // Evaluate in-memory on bounded set for exact UTC+7 openNow priority, haversine distance, and price ranking.
+    // Rank every match in memory for exact UTC+7 openNow, haversine distance and price ranking.
     if (needsInMemoryRanking) {
-      const candidates: PlaceWithId[] = await this.places.find(filter).limit(500).lean();
+      const candidates: PlaceWithId[] = await this.places
+        .find(filter)
+        .select(RANK_FIELDS)
+        .sort({ _id: -1 })
+        .lean();
       const now = new Date();
       let matched: PlaceWithId[] = query.openNow
         ? candidates.filter(p => isOpenNowVn(p.hours, now))
@@ -326,37 +340,36 @@ export class PlacesPublicService {
           ? haversineMeters(coords.lat, coords.lng, p.location.coordinates[1], p.location.coordinates[0])
           : Number.POSITIVE_INFINITY;
 
-      if (effectiveSort === 'DISTANCE' || effectiveSort === 'RECOMMENDED') {
-        matched = [...matched].sort((a, b) => {
-          // Always prioritize currently open places ahead of closed places
-          const openDiff = Number(isOpenNowVn(b.hours, now)) - Number(isOpenNowVn(a.hours, now));
-          if (openDiff !== 0) return openDiff;
-          if (coords) {
-            const dDiff = distOf(a) - distOf(b);
-            if (Math.abs(dDiff) > 1) return dDiff;
-          }
-          const ratingDiff = (b.ratingAverage ?? 0) - (a.ratingAverage ?? 0);
-          if (ratingDiff !== 0) return ratingDiff;
-          return (b.ratingCount ?? 0) - (a.ratingCount ?? 0);
-        });
+      const byRating = (a: PlaceWithId, b: PlaceWithId) =>
+        (b.ratingAverage ?? 0) - (a.ratingAverage ?? 0) || (b.ratingCount ?? 0) - (a.ratingCount ?? 0);
+      const byDistance = (a: PlaceWithId, b: PlaceWithId) => (coords ? distOf(a) - distOf(b) : 0);
+
+      if (effectiveSort === 'RECOMMENDED') {
+        // Open places first, then the nearest.
+        matched = [...matched].sort(
+          (a, b) =>
+            Number(isOpenNowVn(b.hours, now)) - Number(isOpenNowVn(a.hours, now)) ||
+            byDistance(a, b) ||
+            byRating(a, b),
+        );
+      } else if (effectiveSort === 'DISTANCE') {
+        matched = [...matched].sort((a, b) => byDistance(a, b) || byRating(a, b));
       } else if (effectiveSort === 'PRICE_ASC') {
-        matched = [...matched].sort((a, b) => {
-          const openDiff = Number(isOpenNowVn(b.hours, now)) - Number(isOpenNowVn(a.hours, now));
-          if (openDiff !== 0) return openDiff;
-          const aPrice = a.price?.minVnd ?? Number.POSITIVE_INFINITY;
-          const bPrice = b.price?.minVnd ?? Number.POSITIVE_INFINITY;
-          if (aPrice !== bPrice) return aPrice - bPrice;
-          if (coords) {
-            const dDiff = distOf(a) - distOf(b);
-            if (Math.abs(dDiff) > 1) return dDiff;
-          }
-          return (b.ratingAverage ?? 0) - (a.ratingAverage ?? 0);
-        });
+        // Places without a price go last.
+        const priceOf = (p: PlaceWithId) => p.price?.minVnd ?? Number.MAX_SAFE_INTEGER;
+        matched = [...matched].sort(
+          (a, b) => priceOf(a) - priceOf(b) || byDistance(a, b) || byRating(a, b),
+        );
       } else {
         matched = this.sortInMemory(matched, effectiveSort);
       }
       const total = matched.length;
-      const slice = matched.slice(skip, skip + limit);
+      const ids = matched.slice(skip, skip + limit).map(p => p._id);
+      const docs: PlaceWithId[] = await this.places
+        .find({ _id: { $in: ids }, status: PlaceStatus.PUBLISHED })
+        .lean();
+      const byId = new Map(docs.map(d => [String(d._id), d]));
+      const slice = ids.flatMap(id => byId.get(String(id)) ?? []);
       const items = await this.attachFavorites(slice, userId, coords);
       return toPage(items, total, page, limit);
     }
@@ -403,20 +416,36 @@ export class PlacesPublicService {
   async map(query: PlacesMapQueryDto) {
     const [minLng, minLat, maxLng, maxLat] = parseBbox(query.bbox);
     const { page, limit, skip } = pageParams(query);
+    // $and keeps the viewport next to a possible search radius on the same field.
     const filter: QueryFilter<PlaceEntity> = {
-      status: PlaceStatus.PUBLISHED,
-      location: {
-        $geoWithin: {
-          $box: [
-            [minLng, minLat],
-            [maxLng, maxLat],
-          ],
+      $and: [
+        this.buildFilter(query),
+        {
+          location: {
+            $geoWithin: {
+              $box: [
+                [minLng, minLat],
+                [maxLng, maxLat],
+              ],
+            },
+          },
         },
-      },
+      ],
     };
-    if (query.category) filter.category = query.category;
-    if (query.amenities && query.amenities.length > 0) {
-      filter.amenities = { $all: query.amenities };
+    if (query.openNow) {
+      const now = new Date();
+      const candidates: PlaceWithId[] = await this.places
+        .find(filter)
+        .select('hours name location category ratingAverage images')
+        .sort({ ratingAverage: -1, _id: -1 })
+        .lean();
+      const open = candidates.filter(p => isOpenNowVn(p.hours, now));
+      return toPage(
+        open.slice(skip, skip + limit).map(toPlaceMapFeatureDto),
+        open.length,
+        page,
+        limit,
+      );
     }
     const [docs, total] = await Promise.all([
       this.places
