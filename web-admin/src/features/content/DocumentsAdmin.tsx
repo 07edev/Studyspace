@@ -18,10 +18,11 @@ const sizeLabel = (bytes: number) =>
 
 // ---------------------------------------------------------------- ADM-18 Danh sách tài liệu
 
-export function DocumentsAdminPage() {
+// `embedded`: shown inside the dashboard queue modal (TV1 ModalHost), which already has the title.
+export function DocumentsAdminPage({ embedded, initialStatus = 'PENDING' }: { embedded?: boolean; initialStatus?: string }) {
   const navigate = useNavigate();
   const [q, setQ] = useState('');
-  const [status, setStatus] = useState('PENDING');
+  const [status, setStatus] = useState(initialStatus);
   const [format, setFormat] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [majorId, setMajorId] = useState('');
@@ -55,7 +56,7 @@ export function DocumentsAdminPage() {
 
   return (
     <div className="page">
-      <PageHeader title="Danh sách tài liệu" description="Hàng chờ kiểm duyệt và tra cứu tài liệu theo môn, ngành, định dạng." />
+      {!embedded && <PageHeader title="Danh sách tài liệu" description="Hàng chờ kiểm duyệt và tra cứu tài liệu theo môn, ngành, định dạng." />}
       <Card>
         <div className="toolbar" role="search">
           <TextField label="Tìm kiếm" value={q} onChange={event => setQ(event.target.value)} placeholder="Tiêu đề, mô tả, tên tệp" maxLength={100} />

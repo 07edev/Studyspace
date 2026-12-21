@@ -1,13 +1,26 @@
 import { useState } from 'react';
-import { Image, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Bell, Heart, ImagePlus, MessageCircle, MoreHorizontal } from 'lucide-react-native';
 import { useAuthGate } from '../../shared/auth/AuthGate';
 import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
 import { queryKeys, useApiQuery, usePagedQuery, useQueryClient } from '../../shared/query';
 import { AppText, Button, Card, PagedList, TextField, useConfirm, useToast } from '../../shared/ui';
+import { colors } from '../../shared/theme/tokens';
 import { useModal } from '../../navigation/ModalCoordinator';
-import { AuthorLine, ChipRow, SubjectChips, errorMessage, styles, useStickyPaged } from './shared';
-import { tv3Keys, type FileAccess, type Post } from './types';
+import {
+  ActionSheet,
+  AuthorLine,
+  ChipRow,
+  FilterModal,
+  SearchFilterBar,
+  SubjectChips,
+  errorMessage,
+  styles,
+  useStickyPaged,
+} from './shared';
+import { PostMediaGallery } from './PostMedia';
+import { tv3Keys, type Post } from './types';
 
 type Sort = 'NEWEST' | 'POPULAR';
 
@@ -27,61 +40,58 @@ export function CommunityScreen() {
     ...(subjectId ? { subjectId } : {}),
     ...(sort ? { sort } : {}),
   };
-  const posts = useStickyPaged(usePagedQuery<Post>(tv3Keys.feed(filters), '/posts', filters, { authenticated: false }));
+  const authenticated = session.status === 'authenticated';
+  const posts = useStickyPaged(usePagedQuery<Post>(
+    tv3Keys.feed(filters, authenticated),
+    '/posts',
+    filters,
+    { authenticated },
+  ));
   const unread = useApiQuery<{ count: number }>(tv3Keys.unreadCount, '/notifications/unread-count', {
     enabled: session.status === 'authenticated',
   });
-  const activeFilters = Object.keys(filters).length;
+  const activeFilters = Object.keys(filters).filter(key => key !== 'q').length;
 
   const header = (
     <View style={styles.header}>
-      <View style={styles.heading}>
-        <AppText variant="caption" style={styles.kicker}>STUDYSPACE / CỘNG ĐỒNG</AppText>
-        <AppText variant="title">Góc chia sẻ học tập</AppText>
-        <AppText muted>Chia sẻ điều hữu ích và cùng nhau học tốt hơn.</AppText>
-      </View>
-      <View style={styles.actions}>
-        <Button
-          title="Viết bài"
-          onPress={() => requireAuth({
-            reason: 'Đăng nhập để chia sẻ bài viết với cộng đồng.',
-            action: () => open({ name: 'post-editor' }),
-          })}
-        />
-        <Button
-          variant="secondary"
-          title="Bài của tôi"
-          onPress={() => requireAuth({
-            reason: 'Đăng nhập để xem bài viết và bản nháp của bạn.',
-            action: () => open({ name: 'feature', feature: 'my-posts' }),
-          })}
-        />
-        <Button
-          variant="secondary"
-          title={unread.data?.count ? `Thông báo · ${unread.data.count}` : 'Thông báo'}
+      <View style={styles.rowBetween}>
+        <View style={styles.heading}>
+          <AppText variant="caption" style={styles.kicker}>STUDYSPACE / CỘNG ĐỒNG</AppText>
+          <AppText variant="title">Góc chia sẻ học tập</AppText>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Thông báo"
+          style={styles.iconButton}
           onPress={() => requireAuth({
             reason: 'Đăng nhập để xem thông báo của bạn.',
             action: () => open({ name: 'feature', feature: 'notifications' }),
           })}
-        />
-        <Button
-          variant="ghost"
-          title="Báo cáo của tôi"
-          onPress={() => requireAuth({
-            reason: 'Đăng nhập để theo dõi các báo cáo bạn đã gửi.',
-            action: () => open({ name: 'feature', feature: 'my-reports' }),
-          })}
-        />
+        >
+          <Bell size={21} color={colors.ink} />
+          {!!unread.data?.count && <View style={styles.unreadDot} />}
+        </Pressable>
       </View>
-      <Button
-        variant="ghost"
-        title={filtersOpen ? 'Ẩn bộ lọc' : `Lọc bài viết${activeFilters ? ` (${activeFilters})` : ''}`}
-        onPress={() => setFiltersOpen(value => !value)}
+      <SearchFilterBar
+        value={q}
+        onChange={setQ}
+        onFilter={() => setFiltersOpen(true)}
+        placeholder="Tìm bài viết, nội dung, thẻ…"
+        filterActive={activeFilters > 0}
       />
-      {filtersOpen && (
-        // U28 — Lọc bài viết: category, subjectId, sort (+ q); the feed refetches on change.
-        <View style={styles.panel}>
-          <TextField label="Tìm kiếm" value={q} onChangeText={setQ} maxLength={100} placeholder="Tiêu đề, nội dung, thẻ" />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Tạo bài viết"
+        style={styles.composer}
+        onPress={() => requireAuth({
+          reason: 'Đăng nhập để chia sẻ bài viết với cộng đồng.',
+          action: () => open({ name: 'post-editor' }),
+        })}
+      >
+        <AppText muted>Bạn đang nghĩ gì?</AppText>
+        <ImagePlus size={22} color={colors.primary} />
+      </Pressable>
+      <FilterModal visible={filtersOpen} title="Bộ lọc bài viết" onClose={() => setFiltersOpen(false)}>
           <TextField label="Chủ đề" value={category} onChangeText={setCategory} maxLength={80} />
           <SubjectChips value={subjectId} onChange={setSubjectId} />
           <ChipRow<Sort>
@@ -91,14 +101,9 @@ export function CommunityScreen() {
             onChange={setSort}
           />
           {activeFilters > 0 && (
-            <Button
-              title="Xóa bộ lọc"
-              variant="ghost"
-              onPress={() => { setQ(''); setCategory(''); setSubjectId(''); setSort(''); }}
-            />
+            <Button title="Xóa bộ lọc" variant="ghost" onPress={() => { setCategory(''); setSubjectId(''); setSort(''); }} />
           )}
-        </View>
-      )}
+      </FilterModal>
       {posts.failed && (
         <View style={styles.actions}>
           <AppText style={styles.notice}>{posts.error?.message ?? 'Chưa tải được bài viết.'}</AppText>
@@ -132,48 +137,93 @@ export function PostCard({ post }: { post: Post }) {
 
   return (
     <Card>
+      <AuthorLine author={post.author} date={post.createdAt} extra={post.category} />
       <View style={styles.rowBetween}>
-        <AuthorLine author={post.author} date={post.createdAt} extra={post.category} />
-        <Button title={optionsOpen ? 'Đóng' : '•••'} variant="ghost" onPress={() => setOptionsOpen(value => !value)} />
+        {!!post.title && <AppText variant="heading" style={styles.grow}>{post.title}</AppText>}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Tùy chọn bài viết"
+          onPress={() => setOptionsOpen(true)}
+        >
+          <MoreHorizontal size={22} color={colors.muted} />
+        </Pressable>
       </View>
-      {!!post.title && <AppText variant="heading">{post.title}</AppText>}
       <AppText numberOfLines={6}>{post.content}</AppText>
-      {post.imageFileIds?.[0] ? <PostImage fileId={post.imageFileIds[0]} /> : null}
-      <View style={styles.actions}>
-        <Button
-          title={`${post.isLiked ? 'Đã thích' : 'Thích'} · ${post.likesCount}`}
-          variant="secondary"
-          loading={interact.busy === 'likes'}
-          onPress={() => interact.toggle('likes')}
-        />
-        <Button
-          title={`Bình luận · ${post.commentsCount}`}
-          variant="secondary"
-          onPress={() => open({ name: 'post-comments', postId: post.id })}
-        />
-      </View>
-      {optionsOpen && (
-        // U29 — Tùy chọn bài viết: save / report for everyone; edit / delete (U36) for the author.
+      <PostMediaGallery imageFileIds={post.imageFileIds} videoFileIds={post.videoFileIds} />
+      <View style={styles.rowBetween}>
         <View style={styles.actions}>
-          <Button title={post.isSaved ? 'Bỏ lưu' : 'Lưu bài'} variant="ghost" loading={interact.busy === 'saves'} onPress={() => interact.toggle('saves')} />
-          {mine ? (
-            <>
-              <Button title="Chỉnh sửa" variant="ghost" onPress={() => open({ name: 'post-editor', postId: post.id })} />
-              <Button title="Xóa" variant="ghost" onPress={() => interact.remove()} />
-            </>
-          ) : (
-            <Button
-              title="Báo cáo"
-              variant="ghost"
-              onPress={() => requireAuth({
-                reason: 'Đăng nhập để gửi báo cáo nội dung.',
-                action: () => open({ name: 'report-content', targetType: 'POST', targetId: post.id }),
-              })}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={post.isLiked ? 'Bỏ thích' : 'Thích'}
+            style={styles.metricButton}
+            disabled={interact.busy === 'likes'}
+            onPress={() => interact.toggle('likes')}
+          >
+            <Heart
+              size={21}
+              color={post.isLiked ? colors.error : colors.ink}
+              fill={post.isLiked ? colors.error : 'none'}
+              strokeWidth={post.isLiked ? 0 : 2}
             />
-          )}
+            <AppText variant="caption">{post.likesCount}</AppText>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Bình luận"
+            style={styles.metricButton}
+            onPress={() => open({ name: 'post-comments', postId: post.id })}
+          >
+            <MessageCircle size={21} color={colors.ink} />
+            <AppText variant="caption">{post.commentsCount}</AppText>
+          </Pressable>
         </View>
-      )}
+      </View>
+      <PostOptionsSheet
+        visible={optionsOpen}
+        post={post}
+        mine={mine}
+        onClose={() => setOptionsOpen(false)}
+        onEdit={() => open({ name: 'post-editor', postId: post.id })}
+        onDelete={() => interact.remove()}
+        onReport={() => requireAuth({
+          reason: 'Đăng nhập để gửi báo cáo nội dung.',
+          action: () => open({ name: 'report-content', targetType: 'POST', targetId: post.id }),
+        })}
+      />
     </Card>
+  );
+}
+
+export function PostOptionsSheet({
+  visible,
+  post,
+  mine,
+  onClose,
+  onEdit,
+  onDelete,
+  onReport,
+}: {
+  visible: boolean;
+  post: Post;
+  mine: boolean;
+  onClose: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+  onReport: () => void;
+}) {
+  const interact = useInteractions(post);
+  const items = [
+    ...(mine ? [{ label: 'Chỉnh sửa', onPress: onEdit }] : []),
+    {
+      label: post.isSaved ? 'Đã lưu' : 'Lưu bài viết',
+      onPress: () => interact.toggle('saves'),
+    },
+    ...(mine
+      ? [{ label: 'Xóa bài viết', onPress: onDelete, destructive: true }]
+      : [{ label: 'Báo cáo', onPress: onReport }]),
+  ];
+  return (
+    <ActionSheet visible={visible} title="Tùy chọn bài viết" items={items} onClose={onClose} />
   );
 }
 
@@ -194,7 +244,9 @@ export function useInteractions(post: Post) {
       try {
         await manager.request(`/posts/${post.id}/${kind}/me`, { method: on ? 'DELETE' : 'PUT' });
         await queryClient.invalidateQueries({ queryKey: queryKeys.posts.all });
-        if (kind === 'saves') toast(on ? 'Đã bỏ lưu bài viết.' : 'Đã lưu bài viết.');
+        if (kind === 'saves') {
+          Alert.alert(on ? 'Đã hủy lưu bài viết' : 'Đã lưu bài viết');
+        }
       } catch (error) {
         toast(errorMessage(error));
       } finally {
@@ -228,13 +280,5 @@ export function useInteractions(post: Post) {
 }
 
 export function PostImage({ fileId }: { fileId: string }) {
-  // Access URLs are short-lived; refresh them well before they expire.
-  const image = useApiQuery<FileAccess>(tv3Keys.fileAccess(fileId), `/files/${fileId}/access`, {
-    authenticated: false,
-    staleTime: 60_000,
-  });
-  if (!image.data?.url) return null;
-  return (
-    <Image source={{ uri: image.data.url }} style={styles.postImage} accessibilityLabel="Ảnh đính kèm bài viết" />
-  );
+  return <PostMediaGallery imageFileIds={[fileId]} videoFileIds={[]} />;
 }

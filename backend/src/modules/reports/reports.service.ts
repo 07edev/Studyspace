@@ -1,12 +1,16 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { InjectModel } from '@nestjs/mongoose';
+import { randomUUID } from 'node:crypto';
 import { isValidObjectId, Model, Types } from 'mongoose';
 import { ApiException } from '../../common/api-error';
 import { AccountStatus, AdminStatus, Role } from '../../common/enums';
 import type { IdentityContext } from '../../common/identity';
-import { pageParams, toPage } from '../../common/utils/page';
+import { escapeRegex, pageParams, toPage, type PageQuery } from '../../common/utils/page';
+import { AdminUsersService } from '../admin-users/admin-users.service';
 import { UserContentRegistry } from '../admin-users/ports';
 import { AuditService } from '../audit/audit.service';
+import { AuthorDirectory } from '../authors/author-directory.service';
 import { FileAccessRegistry } from '../files/file-access.registry';
 import { FilePurpose } from '../files/file.schema';
 import { FilesService } from '../files/files.service';
@@ -16,20 +20,38 @@ import { OutboxService } from '../outbox/outbox.service';
 import { StatsRegistry } from '../stats/stats.registry';
 import {
   Report,
+  ReportReason,
+  ReportResolution,
   ReportStatus,
   ReportTargetType,
 } from './report.schema';
 import {
+  AdminReportsQuery,
   CreateReportDto,
-  ReportAssignmentDto,
+  MyReportsQuery,
+  ReportAssignDto,
   ReportDecisionDto,
-  ReportsQuery,
 } from './dto/reports.dto';
-import { ReportableTargetRef } from './ports';
+import { ReportTargetRegistry, type ReportTargetInfo } from './ports';
+
+type ReportRecord = Report & { _id: Types.ObjectId };
 
 const notFound = () => new ApiException(404, 'NOT_FOUND', 'Không tìm thấy báo cáo.');
-const conflict = (message: string) => new ApiException(409, 'VERSION_CONFLICT', message);
-const terminal = [ReportStatus.RESOLVED, ReportStatus.DISMISSED];
+const versionConflict = () =>
+  new ApiException(409, 'VERSION_CONFLICT', 'Báo cáo vừa được người khác cập nhật. Vui lòng tải lại.');
+const invalidTransition = (message: string) => new ApiException(409, 'INVALID_STATE_TRANSITION', message);
+const fieldError = (field: string, message: string) =>
+  new ApiException(422, 'VALIDATION_ERROR', message, [{ field, rule: 'invalid', message }]);
+const notReportable = () =>
+  new ApiException(422, 'TARGET_NOT_REPORTABLE', 'Nội dung này hiện chưa thể báo cáo.');
+
+const OPEN_STATUSES = [ReportStatus.OPEN, ReportStatus.ASSIGNED];
+const CONTENT_RESOLUTIONS = [ReportResolution.HIDE_CONTENT, ReportResolution.REMOVE_CONTENT];
+const USER_RESOLUTIONS = [ReportResolution.WARN_USER, ReportResolution.SUSPEND_USER];
+
+const hasPermission = (actor: IdentityContext, module: string, action: string) =>
+  actor.role === Role.SUPER_ADMIN ||
+  actor.permissions.some(permission => permission.module === module && permission.actions.includes(action as never));
 
 @Injectable()
 export class ReportsService implements OnModuleInit {
@@ -37,16 +59,18 @@ export class ReportsService implements OnModuleInit {
     @InjectModel(Report.name) private readonly reports: Model<Report>,
     @InjectModel(User.name) private readonly users: Model<User>,
     @InjectModel(AdminProfile.name) private readonly admins: Model<AdminProfile>,
-    private readonly targets: ReportableTargetRef,
+    private readonly targets: ReportTargetRegistry,
     private readonly files: FilesService,
     private readonly fileAccess: FileAccessRegistry,
+    private readonly authors: AuthorDirectory,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
     private readonly stats: StatsRegistry,
+    private readonly moduleRef: ModuleRef,
     private readonly userContent: UserContentRegistry,
   ) {}
 
-  onModuleInit() {
+  async onModuleInit() {
     // Shown on the admin user page (ADM-04) through TV1's registry.
     this.userContent.register('reports', {
       count: userId => this.userContentCount(userId),
@@ -55,9 +79,7 @@ export class ReportsService implements OnModuleInit {
     this.stats.register({
       name: 'reports',
       overview: async () => ({
-        openReports: await this.reports.countDocuments({
-          status: { $in: [ReportStatus.PENDING, ReportStatus.ASSIGNED] },
-        }),
+        openReports: await this.reports.countDocuments({ status: { $in: OPEN_STATUSES } }),
       }),
       daily: async window => {
         const rows = await this.reports.aggregate<{ date: string; count: number }>([
@@ -74,6 +96,7 @@ export class ReportsService implements OnModuleInit {
         return { reports: rows };
       },
     });
+    // A49: evidence is visible to the reporter and to admins with REPORTS.READ only.
     this.fileAccess.register(FilePurpose.EVIDENCE, 'reports', async (file, actor) => {
       if (!actor) return false;
       const report = await this.reports.findOne({
@@ -81,46 +104,62 @@ export class ReportsService implements OnModuleInit {
       }).select('reporterId');
       if (!report) return false;
       if (String(report.reporterId) === actor.userId) return true;
-      return actor.role === Role.SUPER_ADMIN || actor.permissions.some(
-        permission => permission.module === 'REPORTS' && permission.actions.includes('READ'),
-      );
+      return hasPermission(actor, 'REPORTS', 'READ');
     });
+    await this.migrateLegacyValues();
+    // The unique `activeKey` index is the last line against duplicate open reports; make sure it
+    // exists before the first request instead of racing autoIndex.
+    await this.reports.init();
   }
 
+  // ---------------------------------------------------------------- USER (U54, U55, my reports)
+
   async create(reporterId: string, dto: CreateReportDto, requestId: string) {
-    const targetOwnerId = await this.targets.ownerId(dto.targetType, dto.targetId);
-    if (targetOwnerId === reporterId) {
-      throw new ApiException(422, 'CANNOT_REPORT_OWN_CONTENT', 'Bạn không thể báo cáo nội dung của chính mình.');
+    if (dto.reason === ReportReason.OTHER && (dto.description?.length ?? 0) < 10) {
+      throw fieldError('description', 'Vui lòng mô tả lý do khác (tối thiểu 10 ký tự).');
     }
-    const evidenceFileIds = [...new Set(
-      (dto.evidenceFileIds ?? []).map(id => new Types.ObjectId(id).toHexString()),
-    )];
+    const handler = this.targets.get(dto.targetType);
+    if (!handler) throw notReportable();
+    let target: ReportTargetInfo;
+    try {
+      target = await handler.resolve(dto.targetId);
+    } catch (error) {
+      if (error instanceof ApiException && error.getStatus() === 404) throw notReportable();
+      throw error;
+    }
+    if (target.ownerId === reporterId) {
+      throw new ApiException(422, 'TARGET_NOT_REPORTABLE', 'Bạn không thể báo cáo nội dung hoặc tài khoản của chính mình.');
+    }
+    const evidenceFileIds = [...new Set(dto.evidenceFileIds ?? [])];
     await Promise.all(evidenceFileIds.map(fileId =>
       this.files.assertReadyForPurpose(fileId, reporterId, FilePurpose.EVIDENCE),
     ));
 
     const targetId = new Types.ObjectId(dto.targetId);
-    const activeKey = `${reporterId}:${dto.targetType}:${targetId.toHexString()}`;
     const duplicate = () =>
-      new ApiException(409, 'REPORT_DUPLICATE', 'Bạn đã gửi báo cáo đang được xử lý cho nội dung này.');
-    // Checked first so it holds even before the unique index exists; the index still decides a true race.
-    if (await this.reports.exists({ activeKey })) {
+      new ApiException(409, 'REPORT_DUPLICATE', 'Bạn đã gửi báo cáo cho nội dung này và báo cáo đang được xử lý.');
+    if (await this.reports.exists({
+      reporterId: new Types.ObjectId(reporterId),
+      targetType: dto.targetType,
+      targetId,
+      status: { $in: OPEN_STATUSES },
+    })) {
       throw duplicate();
     }
-    let report: Report & { _id: Types.ObjectId };
+    let report: ReportRecord;
     try {
-      report = await this.reports.create({
+      report = (await this.reports.create({
         reporterId: new Types.ObjectId(reporterId),
         targetType: dto.targetType,
         targetId,
-        targetOwnerId: new Types.ObjectId(targetOwnerId),
-        reasonCode: dto.reasonCode,
-        description: dto.description,
+        targetOwnerId: target.ownerId ? new Types.ObjectId(target.ownerId) : undefined,
+        reason: dto.reason,
+        description: dto.description || undefined,
         evidenceFileIds: evidenceFileIds.map(id => new Types.ObjectId(id)),
-        status: ReportStatus.PENDING,
+        status: ReportStatus.OPEN,
         version: 1,
-        activeKey,
-      }) as Report & { _id: Types.ObjectId };
+        activeKey: `${reporterId}:${dto.targetType}:${targetId.toHexString()}`,
+      })).toObject() as ReportRecord;
     } catch (error) {
       if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
         throw duplicate();
@@ -134,22 +173,15 @@ export class ReportsService implements OnModuleInit {
       resourceType: 'report',
       resourceId: String(report._id),
       requestId,
-      after: { targetType: dto.targetType, targetId: dto.targetId, reasonCode: dto.reasonCode },
+      after: { targetType: dto.targetType, targetId: dto.targetId, reason: dto.reason },
     });
-    return this.present(report);
+    return this.presentOne(report);
   }
 
-  async mine(userId: string, query: ReportsQuery) {
-    const { page, limit, skip } = pageParams(query);
-    const filter: Record<string, unknown> = { reporterId: new Types.ObjectId(userId) };
-    if (query.status) filter.status = query.status;
-    if (query.targetType) filter.targetType = query.targetType;
-    if (query.reasonCode) filter.reasonCode = query.reasonCode;
-    const [rows, total] = await Promise.all([
-      this.reports.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
-      this.reports.countDocuments(filter),
-    ]);
-    return toPage(rows.map(row => this.present(row)), total, page, limit);
+  async mine(userId: string, query: MyReportsQuery | PageQuery) {
+    const filter: Record<string, unknown> = { reporterId: this.objectId(userId) };
+    if ('status' in query && query.status) filter.status = query.status;
+    return this.page(filter, query);
   }
 
   userContentCount(userId: string) {
@@ -157,55 +189,109 @@ export class ReportsService implements OnModuleInit {
   }
 
   async detail(userId: string, reportId: string) {
-    const report = await this.reports.findOne({
-      _id: this.objectId(reportId),
-      reporterId: new Types.ObjectId(userId),
-    }).lean();
+    const report = await this.reports.findById(this.objectId(reportId)).lean();
     if (!report) throw notFound();
-    return this.present(report);
+    if (String(report.reporterId) !== userId) {
+      throw new ApiException(403, 'FORBIDDEN', 'Bạn không có quyền xem báo cáo này.');
+    }
+    return this.presentOne(report);
   }
 
-  async adminList(query: ReportsQuery) {
-    const { page, limit, skip } = pageParams(query);
+  // ---------------------------------------------------------------- ADMIN (ADM-22, ADM-23)
+
+  async adminList(query: AdminReportsQuery) {
     const filter: Record<string, unknown> = {};
     if (query.status) filter.status = query.status;
     if (query.targetType) filter.targetType = query.targetType;
-    if (query.reasonCode) filter.reasonCode = query.reasonCode;
-    const [rows, total] = await Promise.all([
-      this.reports.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
-      this.reports.countDocuments(filter),
-    ]);
-    return toPage(rows.map(row => this.present(row)), total, page, limit);
+    if (query.targetId) filter.targetId = this.objectId(query.targetId);
+    if (query.assignedTo === 'none') filter.assignedTo = { $exists: false };
+    else if (query.assignedTo) filter.assignedTo = this.objectId(query.assignedTo);
+    if (query.from || query.to) {
+      const createdAt: Record<string, Date> = {};
+      if (query.from) createdAt.$gte = new Date(query.from);
+      if (query.to) createdAt.$lte = new Date(query.to);
+      if (createdAt.$gte && createdAt.$lte && createdAt.$gte > createdAt.$lte) {
+        throw new ApiException(400, 'QUERY_INVALID', '`from` phải trước `to`.');
+      }
+      filter.createdAt = createdAt;
+    }
+    const q = query.q?.trim();
+    if (q) {
+      filter.$or = isValidObjectId(q) && q.length === 24
+        ? [{ _id: new Types.ObjectId(q) }, { targetId: new Types.ObjectId(q) }]
+        : [{ description: new RegExp(escapeRegex(q), 'i') }, { decisionReason: new RegExp(escapeRegex(q), 'i') }];
+    }
+    return this.page(filter, query);
   }
 
   async adminDetail(reportId: string) {
     const report = await this.reports.findById(this.objectId(reportId)).lean();
     if (!report) throw notFound();
-    const targetVersion = await this.targets.version(report.targetType, String(report.targetId));
-    return { ...this.present(report), targetVersion };
+    const handler = this.targets.get(report.targetType);
+    let target: (ReportTargetInfo & { available: boolean }) = { available: false };
+    if (handler) {
+      try {
+        const info = await (handler.describe ?? handler.resolve)(String(report.targetId));
+        target = { ...info, available: true };
+      } catch (error) {
+        if (!(error instanceof ApiException) || error.getStatus() !== 404) throw error;
+      }
+    }
+    return {
+      ...(await this.presentOne(report)),
+      targetOwnerId: report.targetOwnerId ? String(report.targetOwnerId) : undefined,
+      targetVersion: target.version,
+      target,
+      availableResolutions: this.resolutionsFor(report.targetType, !!report.targetOwnerId),
+    };
   }
 
-  async assign(
-    actor: IdentityContext,
-    reportId: string,
-    dto: ReportAssignmentDto,
-    requestId: string,
-  ) {
+  /** A45: active admins who can moderate reports. */
+  async eligibleAssignees(query: PageQuery) {
+    const { page, limit, skip } = pageParams(query);
+    const profiles = await this.admins.find({ status: AdminStatus.ACTIVE }).lean();
+    const userIds = profiles.map(profile => profile.userId);
+    const users = await this.users.find({
+      _id: { $in: userIds },
+      status: AccountStatus.ACTIVE,
+      role: { $in: [Role.ADMIN, Role.SUPER_ADMIN] },
+    }).select('role profile emailNormalized').lean();
+    const permissionsOf = new Map(profiles.map(profile => [String(profile.userId), profile.permissions]));
+    const eligible = users
+      .filter(user => user.role === Role.SUPER_ADMIN || (permissionsOf.get(String(user._id)) ?? []).some(
+        permission => permission.module === 'REPORTS' && permission.actions.includes('MODERATE'),
+      ))
+      .map(user => ({
+        id: String(user._id),
+        displayName: (user.profile?.displayName as string | undefined) ?? user.emailNormalized,
+        status: AdminStatus.ACTIVE,
+      }))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'vi'));
+    return toPage(eligible.slice(skip, skip + limit), eligible.length, page, limit);
+  }
+
+  async assign(actor: IdentityContext, reportId: string, dto: ReportAssignDto, requestId: string) {
     const report = await this.reports.findById(this.objectId(reportId)).lean();
     if (!report) throw notFound();
-    if (report.version !== dto.expectedVersion || terminal.includes(report.status)) {
-      throw conflict('Báo cáo đã được cập nhật hoặc xử lý.');
+    if (!OPEN_STATUSES.includes(report.status)) {
+      throw invalidTransition('Báo cáo đã được xử lý, không thể phân công lại.');
     }
-    await this.assertEligibleAssignee(dto.assigneeId);
+    if (report.version !== dto.expectedVersion) throw versionConflict();
+    await this.assertEligibleAssignee(dto.adminId);
     const updated = await this.reports.findOneAndUpdate(
-      { _id: report._id, version: dto.expectedVersion, status: { $nin: terminal } },
+      { _id: report._id, version: dto.expectedVersion, status: { $in: OPEN_STATUSES } },
       {
-        $set: { status: ReportStatus.ASSIGNED, assignedTo: new Types.ObjectId(dto.assigneeId) },
+        $set: {
+          status: ReportStatus.ASSIGNED,
+          assignedTo: new Types.ObjectId(dto.adminId),
+          ...(dto.note ? { assignmentNote: dto.note } : {}),
+        },
+        ...(dto.note ? {} : { $unset: { assignmentNote: 1 } }),
         $inc: { version: 1 },
       },
       { returnDocument: 'after' },
     ).lean();
-    if (!updated) throw conflict('Báo cáo đã được cập nhật bởi người khác.');
+    if (!updated) throw versionConflict();
     await this.audit.record({
       actorId: actor.userId,
       actorType: 'ADMIN',
@@ -214,94 +300,190 @@ export class ReportsService implements OnModuleInit {
       resourceId: reportId,
       requestId,
       before: { status: report.status, assignedTo: report.assignedTo, version: report.version },
-      after: { status: updated.status, assignedTo: updated.assignedTo, version: updated.version },
+      after: { status: updated.status, assignedTo: updated.assignedTo, note: dto.note, version: updated.version },
     });
-    return this.present(updated);
+    return this.presentOne(updated);
   }
 
-  async decide(
-    actor: IdentityContext,
-    reportId: string,
-    dto: ReportDecisionDto,
-    requestId: string,
-  ) {
+  /**
+   * A46/A47. The report is locked first (single winner), then the owner of the target applies the
+   * action through its own service, then the report is closed. If the domain action fails the lock
+   * is released and nothing is closed, so report and target never disagree.
+   */
+  async decide(actor: IdentityContext, reportId: string, dto: ReportDecisionDto, requestId: string) {
+    if (dto.action === 'RESOLVE' && !dto.resolution) {
+      throw fieldError('resolution', 'Cần chọn hình thức xử lý khi chấp nhận báo cáo.');
+    }
+    if (dto.action === 'REJECT' && dto.resolution) {
+      throw fieldError('resolution', 'Bác bỏ báo cáo không đi kèm hình thức xử lý.');
+    }
     const report = await this.reports.findById(this.objectId(reportId)).lean();
     if (!report) throw notFound();
-    if (report.version !== dto.expectedVersion || terminal.includes(report.status)) {
-      throw conflict('Báo cáo đã được cập nhật hoặc xử lý.');
+    if (!OPEN_STATUSES.includes(report.status)) {
+      throw invalidTransition('Báo cáo đã được xử lý trước đó.');
     }
-    if (dto.action === 'TAKE_DOWN') {
-      if (dto.expectedTargetVersion === undefined) {
-        throw new ApiException(422, 'VALIDATION_ERROR', 'Cần cung cấp phiên bản hiện tại của nội dung.');
-      }
-      await this.targets.takeDown(
-        report.targetType,
-        String(report.targetId),
-        actor,
-        dto.reason,
-        dto.expectedTargetVersion,
-        requestId,
-      );
+    if (report.version !== dto.expectedVersion) throw versionConflict();
+    const resolution = dto.action === 'RESOLVE' ? dto.resolution! : undefined;
+    if (resolution) this.assertResolutionAllowed(report, resolution, actor);
+
+    const lock = randomUUID();
+    const locked = await this.reports.findOneAndUpdate(
+      {
+        _id: report._id,
+        version: dto.expectedVersion,
+        status: { $in: OPEN_STATUSES },
+        decisionLock: { $exists: false },
+      },
+      { $set: { decisionLock: lock } },
+    );
+    if (!locked) throw versionConflict();
+
+    let affectedResourceId: string | undefined;
+    try {
+      affectedResourceId = resolution
+        ? await this.applyResolution(report, resolution, actor, dto.reason, requestId)
+        : undefined;
+    } catch (error) {
+      await this.reports.updateOne({ _id: report._id, decisionLock: lock }, { $unset: { decisionLock: 1 } });
+      throw error;
     }
-    const nextStatus = dto.action === 'TAKE_DOWN' ? ReportStatus.RESOLVED : ReportStatus.DISMISSED;
+
+    const nextStatus = dto.action === 'RESOLVE' ? ReportStatus.RESOLVED : ReportStatus.REJECTED;
     const updated = await this.reports.findOneAndUpdate(
-      { _id: report._id, version: dto.expectedVersion, status: { $nin: terminal } },
+      { _id: report._id, decisionLock: lock },
       {
         $set: {
           status: nextStatus,
+          ...(resolution ? { resolution } : {}),
           decidedBy: new Types.ObjectId(actor.userId),
           decisionReason: dto.reason,
+          resolvedAt: new Date(),
         },
-        $unset: { activeKey: 1 },
+        $unset: { activeKey: 1, decisionLock: 1 },
         $inc: { version: 1 },
       },
       { returnDocument: 'after' },
     ).lean();
-    if (!updated) throw conflict('Báo cáo đã được cập nhật bởi người khác.');
+    if (!updated) throw versionConflict();
+
     await this.audit.record({
       actorId: actor.userId,
       actorType: 'ADMIN',
-      action: nextStatus === ReportStatus.RESOLVED ? 'REPORT_RESOLVED' : 'REPORT_DISMISSED',
+      action: nextStatus === ReportStatus.RESOLVED ? 'REPORT_RESOLVED' : 'REPORT_REJECTED',
       resourceType: 'report',
       resourceId: reportId,
       requestId,
       before: { status: report.status, version: report.version },
-      after: { status: updated.status, reason: dto.reason, version: updated.version },
+      after: { status: updated.status, resolution, reason: dto.reason, version: updated.version },
     });
     await this.outbox.enqueue({
       eventType: 'REPORT_DECISION',
       aggregateType: 'REPORT',
       aggregateId: reportId,
-      payload: {
-        reporterId: String(report.reporterId),
-        reportId,
-        action: nextStatus,
-      },
+      payload: { reporterId: String(report.reporterId), reportId, status: nextStatus },
     });
-    return this.present(updated);
+    return {
+      report: await this.presentOne(updated),
+      ...(affectedResourceId ? { affectedResourceId } : {}),
+      notificationQueued: true,
+    };
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  private resolutionsFor(type: ReportTargetType, hasOwner: boolean): ReportResolution[] {
+    const handler = this.targets.get(type);
+    return [
+      ...(handler?.takeDown ? CONTENT_RESOLUTIONS : []),
+      ...(hasOwner ? USER_RESOLUTIONS : []),
+      ReportResolution.NO_ACTION,
+    ];
+  }
+
+  private assertResolutionAllowed(report: ReportRecord, resolution: ReportResolution, actor: IdentityContext) {
+    if (!this.resolutionsFor(report.targetType, !!report.targetOwnerId).includes(resolution)) {
+      throw fieldError('resolution', 'Hình thức xử lý không áp dụng cho loại đối tượng này.');
+    }
+    // A48: suspending is TV1's action and keeps TV1's permission (USERS.UPDATE).
+    if (resolution === ReportResolution.SUSPEND_USER && !hasPermission(actor, 'USERS', 'UPDATE')) {
+      throw new ApiException(403, 'FORBIDDEN', 'Bạn cần quyền cập nhật người dùng để khóa tài khoản.');
+    }
+  }
+
+  private async applyResolution(
+    report: ReportRecord,
+    resolution: ReportResolution,
+    actor: IdentityContext,
+    reason: string,
+    requestId: string,
+  ): Promise<string | undefined> {
+    const targetId = String(report.targetId);
+    if (CONTENT_RESOLUTIONS.includes(resolution)) {
+      await this.targets.get(report.targetType)!.takeDown!({
+        targetId,
+        actor,
+        reason,
+        requestId,
+        remove: resolution === ReportResolution.REMOVE_CONTENT,
+      });
+      return targetId;
+    }
+    const ownerId = report.targetOwnerId ? String(report.targetOwnerId) : undefined;
+    if (resolution === ReportResolution.SUSPEND_USER && ownerId) {
+      const adminUsers = this.moduleRef.get(AdminUsersService, { strict: false });
+      await adminUsers.changeStatus(actor, ownerId, { action: 'SUSPEND', reason }, requestId);
+      return ownerId;
+    }
+    if (resolution === ReportResolution.WARN_USER && ownerId) {
+      await this.outbox.enqueue({
+        eventType: 'REPORT_USER_WARNED',
+        aggregateType: 'REPORT',
+        aggregateId: String(report._id),
+        payload: {
+          recipientId: ownerId,
+          targetType: report.targetType,
+          targetId,
+          reason,
+        },
+      });
+      await this.audit.record({
+        actorId: actor.userId,
+        actorType: 'ADMIN',
+        action: 'USER_WARNED',
+        resourceType: 'user',
+        resourceId: ownerId,
+        requestId,
+        after: { reportId: String(report._id), reason },
+      });
+      return ownerId;
+    }
+    return undefined;
   }
 
   private async assertEligibleAssignee(userId: string) {
-    if (!isValidObjectId(userId)) throw notFound();
+    const unavailable = () =>
+      new ApiException(409, 'ASSIGNEE_UNAVAILABLE', 'Người được giao phải là quản trị viên đang hoạt động và có quyền xử lý báo cáo.');
+    if (!isValidObjectId(userId)) throw unavailable();
     const [user, profile] = await Promise.all([
       this.users.findById(userId).select('role status').lean(),
-      this.admins.findOne({ userId }).lean(),
+      this.admins.findOne({ userId: new Types.ObjectId(userId) }).lean(),
     ]);
-    if (
-      !user ||
-      user.status !== AccountStatus.ACTIVE ||
-      !profile ||
-      profile.status !== AdminStatus.ACTIVE ||
-      user.role === Role.USER
-    ) {
-      throw new ApiException(422, 'ASSIGNEE_NOT_ELIGIBLE', 'Người được giao phải là quản trị viên đang hoạt động.');
+    if (!user || user.status !== AccountStatus.ACTIVE || user.role === Role.USER) throw unavailable();
+    if (user.role === Role.SUPER_ADMIN) return;
+    if (!profile || profile.status !== AdminStatus.ACTIVE) throw unavailable();
+    if (!profile.permissions.some(p => p.module === 'REPORTS' && p.actions.includes('MODERATE'))) {
+      throw unavailable();
     }
-    if (user.role !== Role.SUPER_ADMIN && !profile.permissions.some(
-      permission => permission.module === 'REPORTS' &&
-        (permission.actions.includes('ASSIGN') || permission.actions.includes('MODERATE')),
-    )) {
-      throw new ApiException(422, 'ASSIGNEE_NOT_ELIGIBLE', 'Quản trị viên chưa có quyền xử lý báo cáo.');
-    }
+  }
+
+  private async page(filter: Record<string, unknown>, query: PageQuery) {
+    const { page, limit, skip } = pageParams(query);
+    const [rows, total] = await Promise.all([
+      this.reports.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
+      this.reports.countDocuments(filter),
+    ]);
+    const authors = await this.authors.many(rows.map(row => String(row.reporterId)));
+    return toPage(rows.map(row => this.present(row, authors.get(String(row.reporterId))!)), total, page, limit);
   }
 
   private objectId(id: string) {
@@ -309,22 +491,40 @@ export class ReportsService implements OnModuleInit {
     return new Types.ObjectId(id);
   }
 
-  private present(report: Report & { _id: Types.ObjectId }) {
+  private async presentOne(report: ReportRecord) {
+    return this.present(report, await this.authors.one(String(report.reporterId)));
+  }
+
+  private present(report: ReportRecord, reporter: { id: string; displayName: string; avatarUrl?: string }) {
     return {
       id: String(report._id),
-      reporterId: String(report.reporterId),
       targetType: report.targetType,
       targetId: String(report.targetId),
-      reasonCode: report.reasonCode,
+      reason: report.reason,
       description: report.description,
-      evidenceFileIds: report.evidenceFileIds.map(String),
+      evidenceFileIds: (report.evidenceFileIds ?? []).map(String),
+      reporter,
       status: report.status,
       assignedTo: report.assignedTo ? String(report.assignedTo) : undefined,
-      decidedBy: report.decidedBy ? String(report.decidedBy) : undefined,
+      assignmentNote: report.assignmentNote,
+      resolution: report.resolution,
       decisionReason: report.decisionReason,
-      version: report.version,
+      resolvedAt: report.resolvedAt,
       createdAt: report.createdAt,
       updatedAt: report.updatedAt,
+      version: report.version,
     };
+  }
+
+  /**
+   * Reports written before the G1 contract was applied used other names
+   * (reasonCode, PENDING/DISMISSED, MISINFORMATION). Idempotent; a no-op on clean databases.
+   */
+  private async migrateLegacyValues() {
+    const collection = this.reports.collection;
+    await collection.updateMany({ reasonCode: 'MISINFORMATION' }, { $set: { reasonCode: 'INACCURATE_INFO' } });
+    await collection.updateMany({ reasonCode: { $exists: true }, reason: { $exists: false } }, { $rename: { reasonCode: 'reason' } });
+    await collection.updateMany({ status: 'PENDING' }, { $set: { status: ReportStatus.OPEN } });
+    await collection.updateMany({ status: 'DISMISSED' }, { $set: { status: ReportStatus.REJECTED } });
   }
 }

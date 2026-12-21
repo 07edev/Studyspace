@@ -28,6 +28,9 @@ export class CreatePostDto {
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
   imageFileIds?: string[];
 
+  @IsOptional() @IsArray() @ArrayMaxSize(1) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
+  videoFileIds?: string[];
+
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
   documentIds?: string[];
 
@@ -54,6 +57,9 @@ export class PatchPostDto {
 
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
   imageFileIds?: string[];
+
+  @IsOptional() @IsArray() @ArrayMaxSize(1) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
+  videoFileIds?: string[];
 
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
   documentIds?: string[];

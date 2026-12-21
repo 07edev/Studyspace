@@ -142,6 +142,26 @@ describe('Uploads', () => {
     }).expect(401);
   });
 
+  it('accepts POST_VIDEO and marks a valid MP4 READY', async () => {
+    const owner = await env.createUser();
+    const init = await call('post', '/files/uploads', owner, {
+      purpose: 'POST_VIDEO',
+      fileName: 'study.mp4',
+      contentType: 'video/mp4',
+      sizeBytes: 12,
+    }).expect(201);
+    const stored = await assets.findById(init.body.data.id).select('+storageKey').lean();
+    expect(stored?.storageKey).toBeTruthy();
+    storage.objects.set(stored!.storageKey, {
+      bytes: Buffer.from([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70, 0, 0, 0, 0]),
+      contentType: 'video/mp4',
+    });
+    const ready = await call('post', `/files/uploads/${init.body.data.id}/complete`, owner).expect(200);
+    expect(ready.body.data).toMatchObject({ purpose: 'POST_VIDEO', status: 'READY' });
+    const access = await call('get', `/files/${init.body.data.id}/access`, owner).expect(200);
+    expect(access.body.data.previewSupported).toBe(true);
+  });
+
   it('rejects content-type mismatches and malware without ever marking the file READY', async () => {
     const owner = await env.createUser();
     const wrongType = await call('post', '/files/uploads', owner, {

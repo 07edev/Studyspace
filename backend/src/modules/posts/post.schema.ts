@@ -35,6 +35,9 @@ export class Post {
   imageFileIds: Types.ObjectId[];
 
   @Prop({ type: [MongooseSchema.Types.ObjectId], default: [] })
+  videoFileIds: Types.ObjectId[];
+
+  @Prop({ type: [MongooseSchema.Types.ObjectId], default: [] })
   documentIds: Types.ObjectId[];
 
   @Prop({ type: Number, default: 0, min: 0 })

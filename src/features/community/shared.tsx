@@ -1,5 +1,6 @@
 import { useRef, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { ApiError } from '../../shared/api/client';
 import { useApiQuery, type PagedQuery } from '../../shared/query';
 import { colors } from '../../shared/theme/tokens';
@@ -43,6 +44,125 @@ export function ChipRow<T extends string>({
         ))}
       </View>
     </View>
+  );
+}
+
+export function SearchFilterBar({
+  value,
+  onChange,
+  onFilter,
+  placeholder,
+  filterActive,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onFilter: () => void;
+  placeholder: string;
+  filterActive?: boolean;
+}) {
+  return (
+    <View style={styles.searchRow}>
+      <View style={styles.searchBox}>
+        <Search size={18} color={colors.muted} />
+        <TextInput
+          accessibilityLabel="Tìm kiếm"
+          value={value}
+          onChangeText={onChange}
+          placeholder={placeholder}
+          placeholderTextColor={colors.muted}
+          style={styles.searchInput}
+          returnKeyType="search"
+        />
+        {!!value && (
+          <Pressable accessibilityRole="button" accessibilityLabel="Xóa từ khóa" onPress={() => onChange('')} style={styles.clear}>
+            <X size={16} color={colors.muted} />
+          </Pressable>
+        )}
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Mở bộ lọc"
+        accessibilityState={{ selected: filterActive }}
+        style={[styles.filterButton, filterActive && styles.filterButtonActive]}
+        onPress={onFilter}
+      >
+        <SlidersHorizontal size={20} color={filterActive ? colors.surface : colors.primary} />
+      </Pressable>
+    </View>
+  );
+}
+
+export function FilterModal({
+  visible,
+  title,
+  onClose,
+  children,
+}: {
+  visible: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.filterOverlay}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Đóng bộ lọc" style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={styles.filterSheet}>
+          <View style={styles.filterHeader}>
+            <AppText variant="heading">{title}</AppText>
+            <Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={onClose} style={styles.filterClose}>
+              <X size={22} color={colors.ink} />
+            </Pressable>
+          </View>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.filterContent}>
+            {children}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+export type ActionSheetItem = {
+  label: string;
+  onPress: () => void;
+  destructive?: boolean;
+};
+
+export function ActionSheet({
+  visible,
+  title,
+  items,
+  onClose,
+}: {
+  visible: boolean;
+  title?: string;
+  items: ActionSheetItem[];
+  onClose: () => void;
+}) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.actionOverlay}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Đóng" style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={styles.actionSheet}>
+          {!!title && <AppText variant="heading">{title}</AppText>}
+          {items.map(item => (
+            <Pressable
+              key={item.label}
+              accessibilityRole="button"
+              accessibilityLabel={item.label}
+              style={[styles.actionItem, item.destructive && styles.actionDestructive]}
+              onPress={() => {
+                onClose();
+                item.onPress();
+              }}
+            >
+              <AppText style={item.destructive ? styles.actionDestructiveText : undefined}>{item.label}</AppText>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -137,8 +257,10 @@ export const styles = StyleSheet.create({
   heading: { gap: 8 },
   kicker: { color: colors.primary, fontWeight: '700', letterSpacing: 0.6 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  grow: { flex: 1 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   stack: { gap: 16 },
+  fullPage: { flex: 1, padding: 24, gap: 16 },
   multiline: { minHeight: 140, textAlignVertical: 'top' },
   unread: { borderColor: colors.primary },
   postImage: { width: '100%', height: 220, borderRadius: 16, backgroundColor: colors.primarySoft },
@@ -147,4 +269,125 @@ export const styles = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   panel: { gap: 12, padding: 12, borderRadius: 16, backgroundColor: colors.primarySoft },
   notice: { color: colors.error },
+  iconButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  unreadDot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: colors.error,
+  },
+  composer: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 4,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: colors.border,
+  },
+  metricButton: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 4,
+  },
+  replyLink: { color: colors.primary, fontWeight: '600' },
+  mediaPickerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  mediaStrip: { gap: 12, paddingVertical: 4 },
+  readyMedia: { width: 112, height: 112, backgroundColor: colors.primarySoft },
+  readyMediaPlaceholder: {
+    width: 112,
+    height: 112,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primarySoft,
+  },
+  fab: {
+    position: 'absolute',
+    right: 24,
+    bottom: 24,
+    width: 56,
+    height: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 28,
+    backgroundColor: colors.primary,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  searchBox: {
+    flex: 1,
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  searchInput: { flex: 1, color: colors.ink, paddingVertical: 10 },
+  clear: { padding: 5 },
+  filterButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  filterButtonActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  filterOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
+  filterSheet: {
+    maxHeight: '86%',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 28,
+  },
+  filterHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  filterClose: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
+  filterContent: { gap: 16, paddingTop: 18, paddingBottom: 8 },
+  actionOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
+  actionSheet: {
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 28,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    backgroundColor: colors.surface,
+  },
+  actionItem: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    backgroundColor: colors.primarySoft,
+  },
+  actionDestructive: { backgroundColor: '#fee2e2' },
+  actionDestructiveText: { color: colors.error, fontWeight: '700' },
 });

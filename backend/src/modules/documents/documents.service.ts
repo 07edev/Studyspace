@@ -20,7 +20,12 @@ import {
   DocumentStatus,
   DocumentVisibility,
 } from './document.schema';
-import { DocumentModerationDto, DocumentWriteDto, DocumentsQuery } from './dto/documents.dto';
+import {
+  DocumentModerationDto,
+  DocumentPatchDto,
+  DocumentWriteDto,
+  DocumentsQuery,
+} from './dto/documents.dto';
 
 type DocumentRecord = Document & { _id: Types.ObjectId };
 
@@ -163,6 +168,52 @@ export class DocumentsService implements OnModuleInit {
       version: 1,
     });
     return this.present(document);
+  }
+
+  async update(authorId: string, documentId: string, dto: DocumentPatchDto) {
+    const document = await this.documents.findById(this.objectId(documentId));
+    if (!document || document.status === DocumentStatus.DELETED) throw notFound();
+    if (String(document.authorId) !== authorId) throw forbidden();
+    if (Object.values(dto).every(value => value === undefined)) {
+      throw new ApiException(422, 'VALIDATION_ERROR', 'Cần cung cấp ít nhất một trường để cập nhật.');
+    }
+    if (dto.subjectId || dto.majorId) {
+      await this.taxonomy.assertValid({ majorId: dto.majorId });
+    }
+    if (dto.fileId) {
+      const file = await this.files.assertReadyForPurpose(dto.fileId, authorId, FilePurpose.DOCUMENT);
+      const format = formatByMime[file.contentType];
+      if (!format) {
+        throw new ApiException(422, 'FILE_TYPE_UNSUPPORTED', 'Định dạng tài liệu không được hỗ trợ.');
+      }
+      document.fileId = this.objectId(dto.fileId);
+      document.fileName = file.fileName;
+      document.format = format;
+      document.sizeBytes = file.sizeBytes;
+    }
+    if (dto.title !== undefined) document.title = dto.title;
+    if (dto.description !== undefined) document.description = dto.description;
+    if (dto.subjectId !== undefined) document.subjectId = this.objectId(dto.subjectId);
+    if (dto.majorId !== undefined) document.majorId = this.objectId(dto.majorId);
+    if (dto.category !== undefined) document.category = dto.category;
+    if (dto.visibility !== undefined) document.visibility = dto.visibility;
+    if (dto.shareRightsConfirmed !== undefined) document.shareRightsConfirmed = dto.shareRightsConfirmed;
+    document.status = DocumentStatus.PENDING;
+    document.reviewedAt = undefined;
+    document.reviewedBy = undefined;
+    document.rejectionReason = undefined;
+    document.version = (document.version ?? 1) + 1;
+    await document.save();
+    return this.present(document);
+  }
+
+  async remove(authorId: string, documentId: string) {
+    const document = await this.documents.findById(this.objectId(documentId));
+    if (!document || document.status === DocumentStatus.DELETED) throw notFound();
+    if (String(document.authorId) !== authorId) throw forbidden();
+    document.status = DocumentStatus.DELETED;
+    document.version = (document.version ?? 1) + 1;
+    await document.save();
   }
 
   async mine(authorId: string, query: DocumentsQuery) {

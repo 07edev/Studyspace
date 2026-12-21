@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Heart, MoreHorizontal } from 'lucide-react-native';
 import { useAuthGate } from '../../shared/auth/AuthGate';
 import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
 import { queryKeys, useApiQuery, usePagedQuery, useQueryClient } from '../../shared/query';
 import { AppText, Button, Card, EmptyState, TextField, useConfirm, useToast } from '../../shared/ui';
 import { useModal } from '../../navigation/ModalCoordinator';
-import { PostImage, useInteractions } from './CommunityScreen';
-import { AuthorLine, ModalList, errorMessage, fieldError, styles } from './shared';
+import { PostOptionsSheet, useInteractions } from './CommunityScreen';
+import { PostMediaGallery } from './PostMedia';
+import { ActionSheet, AuthorLine, ModalList, errorMessage, fieldError, styles } from './shared';
+import { colors } from '../../shared/theme/tokens';
 import { POST_STATUS_LABEL, tv3Keys, type Comment, type Post } from './types';
 
 // U30 — Chi tiết bài viết: post + like/save + comment thread (U34–U36). Opened as 'post-comments'.
@@ -15,6 +18,7 @@ export function PostDetailModal({ postId }: { postId: string }) {
   const { requireAuth } = useAuthGate();
   const session = useSession();
   const signedIn = session.status === 'authenticated';
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const post = useApiQuery<Post>(queryKeys.posts.detail(postId), `/posts/${postId}`, { authenticated: signedIn });
 
   if (post.isPending) return <EmptyState title="Đang tải bài viết" description="Vui lòng đợi trong giây lát." />;
@@ -33,10 +37,29 @@ export function PostDetailModal({ postId }: { postId: string }) {
     <View style={styles.stack}>
       <AuthorLine author={data.author} date={data.createdAt} extra={data.category} />
       {data.status !== 'PUBLISHED' && <AppText style={styles.notice}>{POST_STATUS_LABEL[data.status]}</AppText>}
-      {!!data.title && <AppText variant="title">{data.title}</AppText>}
+      <View style={styles.rowBetween}>
+        {!!data.title && <AppText variant="title" style={styles.grow}>{data.title}</AppText>}
+        <PostDetailMenu
+          post={data}
+          mine={mine}
+          visible={optionsOpen}
+          onClose={() => setOptionsOpen(false)}
+          onOpen={() => setOptionsOpen(true)}
+          onEdit={() => open({ name: 'post-editor', postId: data.id })}
+          onReport={() => requireAuth({
+            reason: 'Đăng nhập để gửi báo cáo nội dung.',
+            action: () => open({ name: 'report-content', targetType: 'POST', targetId: data.id }),
+          })}
+          onDeleted={close}
+        />
+      </View>
       <AppText>{data.content}</AppText>
       {data.tags.length > 0 && <AppText variant="caption" muted>#{data.tags.join(' #')}</AppText>}
-      {data.imageFileIds.map(fileId => <PostImage key={fileId} fileId={fileId} />)}
+      <PostMediaGallery
+        imageFileIds={data.imageFileIds}
+        videoFileIds={data.videoFileIds}
+        authenticated={signedIn}
+      />
       {data.documentIds.length > 0 && (
         <View style={styles.actions}>
           {data.documentIds.map((documentId, index) => (
@@ -44,40 +67,72 @@ export function PostDetailModal({ postId }: { postId: string }) {
           ))}
         </View>
       )}
-      <PostActions post={data} mine={mine} onDeleted={close} />
-      {!mine && data.status === 'PUBLISHED' && (
-        <Button
-          title="Báo cáo bài viết"
-          variant="ghost"
-          onPress={() => requireAuth({
-            reason: 'Đăng nhập để gửi báo cáo nội dung.',
-            action: () => open({ name: 'report-content', targetType: 'POST', targetId: data.id }),
-          })}
-        />
-      )}
+      <PostDetailHeart post={data} />
       {data.status === 'PUBLISHED' && <CommentsSection postId={postId} />}
     </View>
   );
 }
 
-function PostActions({ post, mine, onDeleted }: { post: Post; mine: boolean; onDeleted: () => void }) {
-  const { open } = useModal();
+function PostDetailHeart({ post }: { post: Post }) {
   const interact = useInteractions(post);
   return (
     <View style={styles.actions}>
       {post.status === 'PUBLISHED' && (
-        <>
-          <Button title={`${post.isLiked ? 'Đã thích' : 'Thích'} · ${post.likesCount}`} variant="secondary" loading={interact.busy === 'likes'} onPress={() => interact.toggle('likes')} />
-          <Button title={post.isSaved ? 'Bỏ lưu' : 'Lưu'} variant="ghost" loading={interact.busy === 'saves'} onPress={() => interact.toggle('saves')} />
-        </>
-      )}
-      {mine && post.status !== 'HIDDEN' && (
-        <>
-          <Button title="Chỉnh sửa" variant="ghost" onPress={() => open({ name: 'post-editor', postId: post.id })} />
-          <Button title="Xóa" variant="ghost" loading={interact.busy === 'delete'} onPress={() => interact.remove(onDeleted)} />
-        </>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={post.isLiked ? 'Bỏ thích' : 'Thích'}
+          style={styles.metricButton}
+          disabled={interact.busy === 'likes'}
+          onPress={() => interact.toggle('likes')}
+        >
+          <Heart
+            size={22}
+            color={post.isLiked ? colors.error : colors.ink}
+            fill={post.isLiked ? colors.error : 'none'}
+            strokeWidth={post.isLiked ? 0 : 2}
+          />
+          <AppText variant="caption">{post.likesCount}</AppText>
+        </Pressable>
       )}
     </View>
+  );
+}
+
+function PostDetailMenu({
+  post,
+  mine,
+  visible,
+  onClose,
+  onOpen,
+  onEdit,
+  onReport,
+  onDeleted,
+}: {
+  post: Post;
+  mine: boolean;
+  visible: boolean;
+  onClose: () => void;
+  onOpen: () => void;
+  onEdit: () => void;
+  onReport: () => void;
+  onDeleted: () => void;
+}) {
+  const interact = useInteractions(post);
+  return (
+    <>
+      <Pressable accessibilityRole="button" accessibilityLabel="Tùy chọn bài viết" onPress={onOpen}>
+        <MoreHorizontal size={22} color={colors.muted} />
+      </Pressable>
+      <PostOptionsSheet
+        visible={visible}
+        post={post}
+        mine={mine}
+        onClose={onClose}
+        onEdit={onEdit}
+        onDelete={() => interact.remove(onDeleted)}
+        onReport={onReport}
+      />
+    </>
   );
 }
 
@@ -86,10 +141,17 @@ function CommentsSection({ postId }: { postId: string }) {
   const manager = useSessionManager();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const session = useSession();
+  const authenticated = session.status === 'authenticated';
   const [content, setContent] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const comments = usePagedQuery<Comment>(tv3Keys.comments(postId), `/posts/${postId}/comments`, {}, { authenticated: false });
+  const comments = usePagedQuery<Comment>(
+    tv3Keys.comments(postId, undefined, authenticated),
+    `/posts/${postId}/comments`,
+    {},
+    { authenticated },
+  );
 
   const submit = () => {
     const text = content.trim();
@@ -146,10 +208,10 @@ function CommentThread({ postId, comment }: { postId: string; comment: Comment }
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState(comment.content);
   const replies = usePagedQuery<Comment>(
-    tv3Keys.comments(postId, comment.id),
+    tv3Keys.comments(postId, comment.id, session.status === 'authenticated'),
     `/posts/${postId}/comments`,
     { parentId: comment.id },
-    { authenticated: false, enabled: repliesOpen },
+    { authenticated: session.status === 'authenticated', enabled: repliesOpen },
   );
   useEffect(() => {
     if (!editing) setEditText(comment.content);
@@ -157,6 +219,18 @@ function CommentThread({ postId, comment }: { postId: string; comment: Comment }
   const published = comment.status === 'PUBLISHED';
   const own = session.status === 'authenticated' && session.user?.id === comment.author?.id;
   const isReply = !!comment.parentId;
+
+  const toggleLike = () => {
+    requireAuth({
+      reason: 'Đăng nhập để thích bình luận.',
+      action: async () => {
+        await manager.request(`/comments/${comment.id}/likes/me`, {
+          method: comment.isLiked ? 'DELETE' : 'PUT',
+        });
+        await queryClient.invalidateQueries({ queryKey: ['posts', postId, 'comments'] });
+      },
+    });
+  };
 
   const refresh = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ['posts', postId, 'comments'] }),
@@ -202,7 +276,34 @@ function CommentThread({ postId, comment }: { postId: string; comment: Comment }
 
   return (
     <Card>
-      <AuthorLine author={comment.author} date={comment.createdAt} />
+      <View style={styles.rowBetween}>
+        <AuthorLine author={comment.author} date={comment.createdAt} />
+        <View style={styles.actions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={comment.isLiked ? 'Bỏ thích bình luận' : 'Thích bình luận'}
+            style={styles.metricButton}
+            onPress={toggleLike}
+          >
+            <Heart
+              size={19}
+              color={comment.isLiked ? colors.error : colors.ink}
+              fill={comment.isLiked ? colors.error : 'none'}
+              strokeWidth={comment.isLiked ? 0 : 2}
+            />
+            <AppText variant="caption">{comment.likesCount ?? 0}</AppText>
+          </Pressable>
+          {published && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Tùy chọn bình luận"
+              onPress={() => setOptionsOpen(true)}
+            >
+              <MoreHorizontal size={20} color={colors.muted} />
+            </Pressable>
+          )}
+        </View>
+      </View>
       {editing ? (
         <>
           <TextField label="Sửa bình luận" value={editText} onChangeText={setEditText} multiline maxLength={2000} />
@@ -218,33 +319,34 @@ function CommentThread({ postId, comment }: { postId: string; comment: Comment }
       )}
       <View style={styles.actions}>
         {!isReply && (
-          <Button
-            title={repliesOpen ? 'Ẩn phản hồi' : `Phản hồi · ${comment.replyCount}`}
-            variant="secondary"
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={repliesOpen ? 'Ẩn câu trả lời' : 'Trả lời'}
             onPress={() => setRepliesOpen(value => !value)}
-          />
+          >
+            <AppText style={styles.replyLink}>
+              {repliesOpen ? 'Ẩn câu trả lời' : 'Trả lời'} · {comment.replyCount}
+            </AppText>
+          </Pressable>
         )}
-        {published && <Button title={optionsOpen ? 'Đóng' : '•••'} variant="ghost" onPress={() => setOptionsOpen(value => !value)} />}
       </View>
-      {optionsOpen && published && (
-        <View style={styles.actions}>
-          {own ? (
-            <>
-              <Button title="Sửa" variant="ghost" onPress={() => { setEditing(true); setOptionsOpen(false); }} />
-              <Button title="Xóa" variant="ghost" onPress={() => remove()} />
-            </>
-          ) : (
-            <Button
-              title="Báo cáo"
-              variant="ghost"
-              onPress={() => requireAuth({
+      <ActionSheet
+        visible={optionsOpen}
+        title="Tùy chọn bình luận"
+        onClose={() => setOptionsOpen(false)}
+        items={own
+          ? [
+              { label: 'Chỉnh sửa', onPress: () => setEditing(true) },
+              { label: 'Xóa bình luận', onPress: () => remove(), destructive: true },
+            ]
+          : [{
+              label: 'Báo cáo',
+              onPress: () => requireAuth({
                 reason: 'Đăng nhập để gửi báo cáo nội dung.',
                 action: () => open({ name: 'report-content', targetType: 'COMMENT', targetId: comment.id }),
-              })}
-            />
-          )}
-        </View>
-      )}
+              }),
+            }]}
+      />
       {repliesOpen && !isReply && (
         <View style={styles.replyGroup}>
           {published && (

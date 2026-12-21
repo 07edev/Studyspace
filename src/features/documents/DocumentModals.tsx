@@ -81,7 +81,7 @@ function ModerationResult({ doc }: { doc: DocumentItem }) {
   return (
     <Card>
       <AppText variant="label">Trạng thái kiểm duyệt</AppText>
-      <AppText style={doc.status === 'REJECTED' || doc.status === 'HIDDEN' ? styles.notice : undefined}>
+      <AppText style={doc.status === 'REJECTED' ? styles.notice : undefined}>
         {DOCUMENT_STATUS_LABEL[doc.status]}{doc.reviewedAt ? ` · ${formatDate(doc.reviewedAt)}` : ''}
       </AppText>
       {doc.status === 'PENDING' && <AppText muted>Tài liệu sẽ hiển thị công khai sau khi được quản trị viên duyệt.</AppText>}
@@ -91,13 +91,18 @@ function ModerationResult({ doc }: { doc: DocumentItem }) {
 }
 
 // U40 đăng tải · U41 kết quả kiểm tra tệp (UploadPicker shows scan state) · U42 xác nhận gửi
-export function DocumentEditorModal() {
+export function DocumentEditorModal({ documentId }: { documentId?: string }) {
   const { close, setDirty } = useModal();
   const manager = useSessionManager();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
   const uploader = useMemo(() => createFileUploader(manager, 'DOCUMENT'), [manager]);
+  const existing = useApiQuery<DocumentItem>(
+    queryKeys.documents.detail(documentId ?? ''),
+    `/documents/${documentId ?? ''}`,
+    { enabled: !!documentId },
+  );
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('');
@@ -106,6 +111,20 @@ export function DocumentEditorModal() {
   const [shareRightsConfirmed, setShareRightsConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
+  const [initial, setInitial] = useState<DocumentItem | null>(documentId ? null : {} as DocumentItem);
+
+  useEffect(() => {
+    if (documentId && existing.data && !initial) {
+      setTitle(existing.data.title);
+      setDescription(existing.data.description ?? '');
+      setCategory(existing.data.category);
+      setVisibility(existing.data.visibility);
+      setFileId(existing.data.fileId ?? null);
+      setShareRightsConfirmed(true);
+      setInitial(existing.data);
+    }
+  }, [documentId, existing.data, initial]);
+
   const dirty = title !== '' || description !== '' || category !== '' || fileId !== null || shareRightsConfirmed;
   useEffect(() => setDirty(dirty), [dirty, setDirty]);
   const ready = !!fileId && title.trim().length >= 3 && category.trim().length >= 2 && shareRightsConfirmed;
@@ -122,8 +141,8 @@ export function DocumentEditorModal() {
     setBusy(true);
     setError(undefined);
     try {
-      await manager.request('/documents', {
-        method: 'POST',
+      await manager.request(documentId ? `/documents/${documentId}` : '/documents', {
+        method: documentId ? 'PATCH' : 'POST',
         body: {
           title: title.trim(),
           ...(description.trim() ? { description: description.trim() } : {}),
@@ -134,7 +153,7 @@ export function DocumentEditorModal() {
         },
       });
       await queryClient.invalidateQueries({ queryKey: queryKeys.documents.all });
-      toast('Tài liệu đã được gửi và đang chờ duyệt.');
+      toast(documentId ? 'Đã cập nhật tài liệu.' : 'Tài liệu đã được gửi và đang chờ duyệt.');
       setDirty(false);
       close();
     } catch (caught) {
@@ -144,6 +163,13 @@ export function DocumentEditorModal() {
       setBusy(false);
     }
   };
+
+  if (documentId && existing.isPending) {
+    return <EmptyState title="Đang tải tài liệu" description="Vui lòng đợi trong giây lát." />;
+  }
+  if (documentId && (existing.error || !existing.data)) {
+    return <EmptyState title="Chưa thể tải tài liệu" description={existing.error?.message ?? 'Tài liệu không khả dụng.'} />;
+  }
 
   return (
     <View style={styles.stack}>
@@ -170,7 +196,7 @@ export function DocumentEditorModal() {
         onChange={setShareRightsConfirmed}
       />
       {!!fieldError(error, 'shareRightsConfirmed') && <AppText style={styles.notice}>{fieldError(error, 'shareRightsConfirmed')}</AppText>}
-      <Button title="Gửi kiểm duyệt" loading={busy} disabled={!ready} onPress={() => submit()} />
+      <Button title={documentId ? 'Lưu thay đổi' : 'Gửi kiểm duyệt'} loading={busy} disabled={!ready} onPress={() => submit()} />
       <Button title="Hủy" variant="ghost" onPress={close} />
     </View>
   );
@@ -182,36 +208,41 @@ export function MyDocumentsModal() {
   const [status, setStatus] = useState<DocumentStatus | ''>('');
   const filters = status ? { status } : {};
   const docs = usePagedQuery<DocumentItem>(tv3Keys.myDocuments(filters), '/users/me/documents', filters);
+  const visibleDocs = {
+    ...docs,
+    items: docs.items.filter(doc => doc.status !== 'HIDDEN'),
+  };
   return (
-    <ModalList
-      query={docs}
-      header={(
-        <ChipRow<DocumentStatus>
-          label="Trạng thái"
-          value={status}
-          options={[
-            { value: '', label: 'Tất cả' },
-            { value: 'PENDING', label: 'Chờ duyệt' },
-            { value: 'APPROVED', label: 'Đã duyệt' },
-            { value: 'REJECTED', label: 'Bị từ chối' },
-            { value: 'HIDDEN', label: 'Bị ẩn' },
-          ]}
-          onChange={setStatus}
-        />
-      )}
-      renderItem={doc => (
-        <Card>
-          <AppText variant="heading">{doc.title}</AppText>
-          <AppText variant="caption" muted>{doc.format} · {doc.category} · {formatDate(doc.createdAt)}</AppText>
-          <AppText style={doc.status === 'REJECTED' || doc.status === 'HIDDEN' ? styles.notice : undefined}>
-            {DOCUMENT_STATUS_LABEL[doc.status]}
-          </AppText>
-          {doc.status === 'APPROVED' && <AppText variant="caption" muted>{doc.viewsCount ?? 0} lượt xem · {doc.downloadsCount ?? 0} lượt tải</AppText>}
-          <Button title={doc.status === 'REJECTED' ? 'Xem lý do' : 'Chi tiết'} variant="secondary" onPress={() => open({ name: 'document-detail', documentId: doc.id })} />
-        </Card>
-      )}
-      emptyTitle="Bạn chưa chia sẻ tài liệu"
-      emptyDescription="Tài liệu đã gửi sẽ xuất hiện ở đây cùng trạng thái kiểm duyệt."
-    />
+    <View style={styles.fullPage}>
+      <ModalList
+        query={visibleDocs}
+        header={(
+          <ChipRow<DocumentStatus>
+            label="Trạng thái"
+            value={status}
+            options={[
+              { value: '', label: 'Tất cả' },
+              { value: 'PENDING', label: 'Chờ duyệt' },
+              { value: 'APPROVED', label: 'Đã duyệt' },
+              { value: 'REJECTED', label: 'Bị từ chối' },
+            ]}
+            onChange={setStatus}
+          />
+        )}
+        renderItem={doc => (
+          <Card>
+            <AppText variant="heading">{doc.title}</AppText>
+            <AppText variant="caption" muted>{doc.format} · {doc.category} · {formatDate(doc.createdAt)}</AppText>
+            <AppText style={doc.status === 'REJECTED' ? styles.notice : undefined}>
+              {DOCUMENT_STATUS_LABEL[doc.status]}
+            </AppText>
+            {doc.status === 'APPROVED' && <AppText variant="caption" muted>{doc.viewsCount ?? 0} lượt xem · {doc.downloadsCount ?? 0} lượt tải</AppText>}
+            <Button title={doc.status === 'REJECTED' ? 'Xem lý do' : 'Chi tiết'} variant="secondary" onPress={() => open({ name: 'document-detail', documentId: doc.id })} />
+          </Card>
+        )}
+        emptyTitle="Bạn chưa chia sẻ tài liệu"
+        emptyDescription="Tài liệu đã gửi sẽ xuất hiện ở đây cùng trạng thái kiểm duyệt."
+      />
+    </View>
   );
 }

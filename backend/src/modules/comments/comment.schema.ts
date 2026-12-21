@@ -27,6 +27,9 @@ export class Comment {
   @Prop({ type: Number, default: 0, min: 0 })
   replyCount: number;
 
+  @Prop({ type: Number, default: 0, min: 0 })
+  likesCount: number;
+
   @Prop({ type: Number, default: 1, min: 1 })
   version: number;
 

@@ -13,6 +13,7 @@ export type Post = {
   subjectIds: string[];
   tags: string[];
   imageFileIds: string[];
+  videoFileIds: string[];
   documentIds: string[];
   status: PostStatus;
   likesCount: number;
@@ -32,6 +33,8 @@ export type Comment = {
   content: string;
   status: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
   replyCount: number;
+  likesCount: number;
+  isLiked?: boolean;
   createdAt: string;
   updatedAt?: string;
 };
@@ -46,6 +49,7 @@ export type DocumentItem = {
   subjectId?: string;
   majorId?: string;
   category: string;
+  fileId?: string;
   fileName?: string;
   format: DocumentFormat;
   sizeBytes: number;
@@ -131,10 +135,11 @@ export const TARGET_LABEL: Record<ReportTargetType, string> = {
 
 /** TV3 query keys. The first segment matches TV1's `queryKeys` so `queryKeys.posts.all` still works. */
 export const tv3Keys = {
-  feed: (filters: object) => ['posts', 'list', filters] as const,
+  feed: (filters: object, authenticated: boolean) => ['posts', 'list', authenticated, filters] as const,
   myPosts: (filters: object) => ['posts', 'mine', filters] as const,
   savedPosts: ['posts', 'saved'] as const,
-  comments: (postId: string, parentId?: string) => ['posts', postId, 'comments', parentId ?? 'root'] as const,
+  comments: (postId: string, parentId?: string, authenticated = false) =>
+    ['posts', postId, 'comments', authenticated, parentId ?? 'root'] as const,
   documents: (filters: object) => ['documents', 'list', filters] as const,
   myDocuments: (filters: object) => ['documents', 'mine', filters] as const,
   myReports: ['reports', 'mine'] as const,
