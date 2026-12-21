@@ -47,13 +47,26 @@ import { placesApi } from './placesApi';
 import { formatAmenityLabel, resolveMediaUrl, resolvePlaceCoverSource } from './placeVisuals';
 
 const CATEGORY_LIST: PlaceCategory[] = ['CAFE', 'LIBRARY', 'COWORKING', 'STUDY_ROOM', 'OTHER'];
-const QUIET_OPTIONS: { value: QuietLevel; label: string }[] = [
+// First choice of every optional select, so a picked value can be cleared again.
+const ANY = 'ANY';
+const ANY_OPTION = { value: ANY, label: 'Bất kỳ' } as const;
+const MAX_PRICE_VND = 10_000_000;
+
+// People type "50.000" or "50,000": keep the digits only.
+const parsePrice = (text: string): number | undefined => {
+  const digits = text.replace(/\D/g, '');
+  return digits ? Number(digits) : undefined;
+};
+
+const QUIET_OPTIONS: { value: QuietLevel | typeof ANY; label: string }[] = [
+  ANY_OPTION,
   { value: 'VERY_QUIET', label: QUIET_LEVEL_LABEL.VERY_QUIET },
   { value: 'QUIET', label: QUIET_LEVEL_LABEL.QUIET },
   { value: 'MODERATE', label: QUIET_LEVEL_LABEL.MODERATE },
   { value: 'NOISY', label: QUIET_LEVEL_LABEL.NOISY },
 ];
-const SUITABILITY_OPTIONS: { value: StudySuitability; label: string }[] = [
+const SUITABILITY_OPTIONS: { value: StudySuitability | typeof ANY; label: string }[] = [
+  ANY_OPTION,
   { value: 'SOLO', label: STUDY_SUITABILITY_LABEL.SOLO },
   { value: 'GROUP', label: STUDY_SUITABILITY_LABEL.GROUP },
   { value: 'BOTH', label: STUDY_SUITABILITY_LABEL.BOTH },
@@ -90,24 +103,40 @@ export function PlaceFilterModal() {
     setAmenities(prev => (prev.includes(code) ? prev.filter(x => x !== code) : [...prev, code]));
   };
 
+  const facetAmenities = facetsQuery.data?.amenities ?? [];
+  const customAttrs = (attrsQuery.data?.items ?? facetsQuery.data?.customAttributes ?? []).filter(a => a.filterable && a.active);
+
+  const min = parsePrice(minPrice);
+  const max = parsePrice(maxPrice);
+  const priceError =
+    Math.max(min ?? 0, max ?? 0) > MAX_PRICE_VND
+      ? 'Giá tối đa là 10.000.000 đ.'
+      : min !== undefined && max !== undefined && min > max
+        ? 'Giá "Đến" phải lớn hơn hoặc bằng giá "Từ".'
+        : undefined;
+
   const apply = () => {
-    const min = minPrice.trim() !== '' && Number.isFinite(Number(minPrice)) ? Number(minPrice) : undefined;
-    const max = maxPrice.trim() !== '' && Number.isFinite(Number(maxPrice)) ? Number(maxPrice) : undefined;
+    if (priceError) {
+      return;
+    }
+    // Drop choices this category no longer offers: they are not on screen but would still filter.
+    const attrsLoaded = Boolean(attrsQuery.data ?? facetsQuery.data);
     patchFilters({
       category,
-      amenities,
+      amenities: facetsQuery.data
+        ? amenities.filter(code => facetAmenities.some(am => am.value === code))
+        : amenities,
       quietLevel,
       studySuitability,
       openNow,
       minPrice: min,
       maxPrice: max,
-      attributeFilters: attrFilters,
+      attributeFilters: attrsLoaded
+        ? Object.fromEntries(Object.entries(attrFilters).filter(([id]) => customAttrs.some(def => def.id === id)))
+        : attrFilters,
     });
     close();
   };
-
-  const facetAmenities = facetsQuery.data?.amenities ?? [];
-  const customAttrs = (attrsQuery.data?.items ?? facetsQuery.data?.customAttributes ?? []).filter(a => a.filterable && a.active);
 
   return (
     <View style={styles.section}>
@@ -149,18 +178,18 @@ export function PlaceFilterModal() {
 
       <SelectField
         label="Độ yên tĩnh"
-        value={quietLevel}
+        value={quietLevel ?? ANY}
         options={QUIET_OPTIONS}
         placeholder="Bất kỳ"
-        onChange={setQuietLevel}
+        onChange={picked => setQuietLevel(picked === ANY ? undefined : picked)}
       />
 
       <SelectField
         label="Phù hợp học tập"
-        value={studySuitability}
+        value={studySuitability ?? ANY}
         options={SUITABILITY_OPTIONS}
         placeholder="Bất kỳ"
-        onChange={setStudySuitability}
+        onChange={picked => setStudySuitability(picked === ANY ? undefined : picked)}
       />
 
       <View style={styles.priceRow}>
@@ -180,6 +209,7 @@ export function PlaceFilterModal() {
             value={maxPrice}
             onChangeText={setMaxPrice}
             placeholder="100000"
+            error={priceError}
           />
         </View>
       </View>
@@ -214,10 +244,20 @@ export function PlaceFilterModal() {
                 <SelectField
                   key={def.id}
                   label={def.label}
-                  value={typeof val === 'string' ? val : undefined}
-                  options={def.options.map(o => ({ value: o, label: o }))}
+                  value={typeof val === 'string' ? val : ANY}
+                  options={[ANY_OPTION, ...def.options.map(o => ({ value: o, label: o }))]}
                   placeholder="Bất kỳ"
-                  onChange={picked => setAttrFilters(prev => ({ ...prev, [def.id]: picked }))}
+                  onChange={picked =>
+                    setAttrFilters(prev => {
+                      const next = { ...prev };
+                      if (picked === ANY) {
+                        delete next[def.id];
+                      } else {
+                        next[def.id] = picked;
+                      }
+                      return next;
+                    })
+                  }
                 />
               );
             }
@@ -248,7 +288,8 @@ export function PlaceSortModal() {
 
   const pick = async (sort: PlaceSort) => {
     if (sort === 'DISTANCE') {
-      if (!location.coords) {
+      // The centre of a hand-picked province is not where the user is: ask GPS instead.
+      if (!location.coords || location.source !== 'gps') {
         const resolved = await refreshCurrentLocation({ silent: false, activateNearMe: true });
         if (resolved) {
           close();

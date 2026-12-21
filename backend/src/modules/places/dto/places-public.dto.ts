@@ -57,7 +57,8 @@ export class HomeQueryDto {
   lng?: number;
 }
 
-export class PlacesPublicQueryDto extends PageQuery {
+// Filters shared by the list and the map, so both views always show the same places.
+export class PlaceFiltersQueryDto extends PageQuery {
   @IsOptional()
   @Transform(trim)
   @IsString()
@@ -73,6 +74,12 @@ export class PlacesPublicQueryDto extends PageQuery {
   @IsString()
   @MaxLength(24)
   provinceCode?: string;
+
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(24)
+  wardCode?: string;
 
   @IsOptional()
   @Type(() => Number)
@@ -133,26 +140,19 @@ export class PlacesPublicQueryDto extends PageQuery {
   @IsString()
   @MaxLength(2000)
   attributeFilters?: string;
+}
 
+export class PlacesPublicQueryDto extends PlaceFiltersQueryDto {
   @IsOptional()
   @IsIn(PLACE_PUBLIC_SORTS)
   sort?: PlacePublicSort;
 }
 
-export class PlacesMapQueryDto extends PageQuery {
+export class PlacesMapQueryDto extends PlaceFiltersQueryDto {
   // Format: minLng,minLat,maxLng,maxLat
   @Transform(trim)
   @IsString()
   bbox: string;
-
-  @IsOptional()
-  @IsEnum(PlaceCategory)
-  category?: PlaceCategory;
-
-  @IsOptional()
-  @Transform(toCsvList)
-  @IsString({ each: true })
-  amenities?: string[];
 }
 
 export class PlacesFacetsQueryDto {
