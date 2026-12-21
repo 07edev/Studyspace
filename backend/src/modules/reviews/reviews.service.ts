@@ -111,12 +111,19 @@ export class ReviewsService implements OnModuleInit {
     }));
   }
 
-  private toImageRefs(fileIds?: string[]): ImageRefDoc[] {
-    return (fileIds ?? []).map((fileId, idx) => ({
-      fileId,
-      sortOrder: idx,
-      isCover: idx === 0,
-    }));
+  private async toImageRefs(fileIds?: string[]): Promise<ImageRefDoc[]> {
+    if (!fileIds || fileIds.length === 0) return [];
+    const resolved = (await this.files.resolveMetadata?.(fileIds)) ?? new Map();
+    return fileIds.map((fileId, idx) => {
+      const meta = resolved.get(fileId);
+      return {
+        fileId,
+        ...(meta?.url ? { url: meta.url } : {}),
+        ...(meta?.alt ? { alt: meta.alt } : {}),
+        sortOrder: idx,
+        isCover: idx === 0,
+      };
+    });
   }
 
   async recalculatePlaceRating(placeId: Types.ObjectId | string): Promise<void> {
@@ -180,6 +187,7 @@ export class ReviewsService implements OnModuleInit {
       await this.files.assertReady(dto.imageFileIds, actor.userId, 'REVIEW_IMAGE');
     }
 
+    const images = await this.toImageRefs(dto.imageFileIds);
     let created;
     try {
       created = await this.reviews.create({
@@ -187,7 +195,7 @@ export class ReviewsService implements OnModuleInit {
         authorId: uid,
         rating: dto.rating,
         content: dto.content,
-        images: this.toImageRefs(dto.imageFileIds),
+        images,
         status: ReviewStatus.PUBLISHED,
       });
     } catch (err) {
@@ -218,6 +226,8 @@ export class ReviewsService implements OnModuleInit {
       await this.files.assertReady(dto.imageFileIds, actor.userId, 'REVIEW_IMAGE');
     }
 
+    const nextImages =
+      dto.imageFileIds !== undefined ? await this.toImageRefs(dto.imageFileIds) : undefined;
     const updated = await this.reviews
       .findByIdAndUpdate(
         reviewId,
@@ -225,7 +235,7 @@ export class ReviewsService implements OnModuleInit {
           $set: {
             rating: dto.rating,
             ...(dto.content !== undefined ? { content: dto.content } : {}),
-            ...(dto.imageFileIds !== undefined ? { images: this.toImageRefs(dto.imageFileIds) } : {}),
+            ...(nextImages !== undefined ? { images: nextImages } : {}),
           },
         },
         { returnDocument: 'after' },

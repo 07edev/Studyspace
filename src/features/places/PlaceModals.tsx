@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Check, Compass, Heart, MapPin, MessageSquarePlus, Star } from 'lucide-react-native';
+import { Compass, Heart, MapPin, MessageSquarePlus, Star } from 'lucide-react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useAuthGate } from '../../shared/auth/AuthGate';
 import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
@@ -44,6 +44,7 @@ import {
   type PlaceSort,
 } from './placeLabels';
 import { placesApi } from './placesApi';
+import { formatAmenityLabel, resolveMediaUrl, resolvePlaceCoverSource } from './placeVisuals';
 
 const CATEGORY_LIST: PlaceCategory[] = ['CAFE', 'LIBRARY', 'COWORKING', 'STUDY_ROOM', 'OTHER'];
 const QUIET_OPTIONS: { value: QuietLevel; label: string }[] = [
@@ -240,13 +241,25 @@ export function PlaceFilterModal() {
   );
 }
 
-// U11 - Sap xep ket qua (DISTANCE / RATING / UPDATED / POPULAR)
+// U11 - Sap xep ket qua (RECOMMENDED / DISTANCE / PRICE_ASC / RATING / UPDATED / POPULAR)
 export function PlaceSortModal() {
-  const { filters, patchFilters } = useExplore();
+  const { location, filters, patchFilters, refreshCurrentLocation } = useExplore();
   const { close } = useModal();
 
-  const pick = (sort: PlaceSort) => {
-    patchFilters({ sort });
+  const pick = async (sort: PlaceSort) => {
+    if (sort === 'DISTANCE') {
+      if (!location.coords) {
+        const resolved = await refreshCurrentLocation({ silent: false, activateNearMe: true });
+        if (resolved) {
+          close();
+        }
+        return;
+      }
+      patchFilters({ sort: 'DISTANCE', nearMe: true });
+      close();
+      return;
+    }
+    patchFilters({ sort, nearMe: false });
     close();
   };
 
@@ -379,31 +392,61 @@ export function PlaceDetailModal({ placeId }: { placeId: string }) {
 
   return (
     <View style={styles.section}>
-      {place.images.length > 0 && (
+      {place.images.length === 1 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Xem ảnh 1"
+          onPress={() => open({ name: 'photo-gallery', placeId: place.id, images: place.images, initialIndex: 0 })}
+        >
+          <Image
+            source={resolvePlaceCoverSource(place)}
+            style={styles.heroCover}
+            resizeMode="cover"
+            accessibilityIgnoresInvertColors
+          />
+        </Pressable>
+      ) : place.images.length > 1 ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.galleryRow}>
-          {place.images.map((img, idx) => (
-            <Pressable
-              key={img.fileId}
-              accessibilityRole="button"
-              accessibilityLabel={`Xem ảnh ${idx + 1}`}
-              onPress={() => open({ name: 'photo-gallery', placeId: place.id, images: place.images, initialIndex: idx })}
-            >
-              {img.url ? (
-                <Image source={{ uri: img.url }} style={styles.galleryThumb} accessibilityIgnoresInvertColors />
-              ) : (
-                <View style={[styles.galleryThumb, styles.galleryPlaceholder]}>
-                  <AppText variant="caption" muted>Ảnh #{idx + 1}</AppText>
-                </View>
-              )}
-            </Pressable>
-          ))}
+          {place.images.map((img, idx) => {
+            const uri = resolveMediaUrl(img.url);
+            return (
+              <Pressable
+                key={img.fileId}
+                accessibilityRole="button"
+                accessibilityLabel={`Xem ảnh ${idx + 1}`}
+                onPress={() => open({ name: 'photo-gallery', placeId: place.id, images: place.images, initialIndex: idx })}
+              >
+                <Image
+                  source={uri ? { uri } : resolvePlaceCoverSource(place)}
+                  style={styles.galleryThumb}
+                  resizeMode="cover"
+                  accessibilityIgnoresInvertColors
+                />
+              </Pressable>
+            );
+          })}
         </ScrollView>
+      ) : (
+        <Image
+          source={resolvePlaceCoverSource(place)}
+          style={styles.heroCover}
+          resizeMode="cover"
+          accessibilityIgnoresInvertColors
+        />
       )}
 
       <View style={styles.chips}>
         <Chip label={PLACE_CATEGORY_LABEL[place.category]} />
         {place.openNow !== undefined && (
-          <Chip label={place.openNow ? 'Đang mở cửa' : 'Đang đóng cửa'} selected={place.openNow} />
+          <View style={[styles.statusPill, place.openNow ? styles.statusPillOpen : styles.statusPillClosed]}>
+            <View style={[styles.statusDot, place.openNow ? styles.statusDotOpen : styles.statusDotClosed]} />
+            <AppText
+              variant="caption"
+              style={place.openNow ? styles.statusTextOpen : styles.statusTextClosed}
+            >
+              {place.openNow ? 'Đang mở cửa' : 'Đang đóng cửa'}
+            </AppText>
+          </View>
         )}
         <Chip label={QUIET_LEVEL_LABEL[place.quietLevel]} />
         <Chip label={STUDY_SUITABILITY_LABEL[place.studySuitability]} />
@@ -455,7 +498,7 @@ export function PlaceDetailModal({ placeId }: { placeId: string }) {
           <AppText variant="heading">Tiện ích</AppText>
           <View style={styles.chips}>
             {place.amenities.map(code => (
-              <Chip key={code} label={code} />
+              <Chip key={code} label={formatAmenityLabel(code)} />
             ))}
           </View>
         </Card>
@@ -467,7 +510,7 @@ export function PlaceDetailModal({ placeId }: { placeId: string }) {
           {place.hours.map(d => (
             <View style={styles.rowBetween} key={d.day}>
               <AppText variant="label">{DAY_OF_WEEK_LABEL[d.day]}</AppText>
-              <AppText muted>
+              <AppText muted={!d.closed} style={d.closed ? styles.closedHourText : undefined}>
                 {d.closed
                   ? 'Đóng cửa'
                   : d.intervals.map(iv => `${iv.open}–${iv.close}${iv.overnight ? ' (+1)' : ''}`).join(', ')}
@@ -542,14 +585,15 @@ export function PhotoGalleryModal({
     );
   }
   const current = images[index];
+  const currentUri = resolveMediaUrl(current.url);
 
   return (
     <View style={styles.section}>
       <AppText variant="caption" muted>
         Ảnh {index + 1} / {images.length}
       </AppText>
-      {current.url ? (
-        <Image source={{ uri: current.url }} style={styles.fullPhoto} resizeMode="contain" accessibilityIgnoresInvertColors />
+      {currentUri ? (
+        <Image source={{ uri: currentUri }} style={styles.fullPhoto} resizeMode="contain" accessibilityIgnoresInvertColors />
       ) : (
         <View style={[styles.fullPhoto, styles.galleryPlaceholder]}>
           <AppText muted>{current.alt ?? current.fileId}</AppText>
@@ -587,8 +631,26 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   infoCard: { gap: 8 },
   galleryRow: { gap: 10 },
-  galleryThumb: { width: 150, height: 108, borderRadius: radii.sm, backgroundColor: colors.primarySoft },
+  galleryThumb: { width: 248, height: 164, borderRadius: radii.md, backgroundColor: colors.primarySoft },
+  heroCover: { width: '100%', height: 192, borderRadius: radii.md, backgroundColor: colors.primarySoft },
   galleryPlaceholder: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
   fullPhoto: { width: '100%', height: 320, borderRadius: radii.md, backgroundColor: colors.surface },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  statusPillOpen: { backgroundColor: '#DCFCE7', borderColor: '#86EFAC' },
+  statusPillClosed: { backgroundColor: '#FEE2E2', borderColor: '#FCA5A5' },
+  statusDot: { width: 7, height: 7, borderRadius: 4 },
+  statusDotOpen: { backgroundColor: '#16A34A' },
+  statusDotClosed: { backgroundColor: '#DC2626' },
+  statusTextOpen: { color: '#15803D', fontWeight: '700' },
+  statusTextClosed: { color: '#B91C1C', fontWeight: '700' },
+  closedHourText: { color: '#B91C1C', fontWeight: '600' },
   iconHints: { height: 0, overflow: 'hidden' },
 });

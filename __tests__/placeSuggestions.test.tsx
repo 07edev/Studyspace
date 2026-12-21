@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { Text, TextInput } from 'react-native';
+import { NativeModules, PermissionsAndroid, Text, TextInput } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import StudySpaceApp from '../src/app/StudySpaceApp';
 import { createApiClient } from '../src/shared/api/client';
@@ -83,7 +83,12 @@ function makeSession(matcher: (call: Call) => Response | undefined) {
     const call: Call = {
       method: init.method ?? 'GET',
       path: url.replace('https://api.test', ''),
-      body: init.body ? JSON.parse(String(init.body)) : undefined,
+      body:
+        typeof FormData !== 'undefined' && init.body instanceof FormData
+          ? init.body
+          : init.body
+            ? JSON.parse(String(init.body))
+            : undefined,
       headers: (init.headers ?? {}) as Record<string, string>,
     };
     calls.push(call);
@@ -141,12 +146,38 @@ const type = async (label: string, value: string) => {
   });
 };
 
+const pressLabel = async (label: string) => {
+  const matches = tree.root.findAll(
+    n => n.props?.accessibilityLabel === label && typeof n.props?.onPress === 'function',
+  );
+  const target = matches[matches.length - 1];
+  if (!target) {
+    throw new Error(`no pressable with label "${label}"`);
+  }
+  await act(async () => {
+    await target.props.onPress();
+  });
+};
+
 afterEach(async () => {
+  delete (NativeModules as Record<string, unknown>).DeviceMediaLocation;
   await act(async () => tree.unmount());
 });
 
 describe('Mobile Place Suggestions (M10: U20-U27)', () => {
-  test('submits CREATE suggestion through U20 -> U21 map pick -> U22 duplicate check -> U25 with Idempotency-Key', async () => {
+  test('requires province -> ward -> detail address, silently geocodes without showing coords, uploads space photo, and submits with Idempotency-Key', async () => {
+    const uploadedFileId = '65f000000000000000000701';
+    (NativeModules as Record<string, unknown>).DeviceMediaLocation = {
+      pickPlaceImages: jest.fn(async () => [
+        {
+          uri: 'file:///cache/space.jpg',
+          name: 'space.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 12345,
+        },
+      ]),
+    };
+
     const { session, calls } = makeSession(call => {
       if (call.path.startsWith('/home')) {
         return ok({ categories: [], nearby: [], topRated: [], recentlyUpdated: [] });
@@ -155,10 +186,32 @@ describe('Mobile Place Suggestions (M10: U20-U27)', () => {
         return ok(page([]));
       }
       if (call.path.startsWith('/locations/provinces')) {
-        return ok(page([{ id: 'p1', code: '79', name: 'TP. Hồ Chí Minh', active: true }]));
+        return ok(page([{ id: 'p1', code: '01', name: 'Thành phố Hà Nội', active: true }]));
       }
       if (call.path.startsWith('/locations/wards')) {
-        return ok(page([]));
+        return ok(page([{ id: 'w1', code: '00643', name: 'Phường Thanh Liệt', active: true }]));
+      }
+      if (call.path.startsWith('/locations/geocode')) {
+        return ok({
+          location: { lat: 20.971234, lng: 105.798765 },
+          line1: '48A1 ngõ 123 Yên Xá',
+          provinceCode: '01',
+          provinceName: 'Thành phố Hà Nội',
+          wardCode: '00643',
+          wardName: 'Phường Thanh Liệt',
+          displayText: '48A1 ngõ 123 Yên Xá, Phường Thanh Liệt, Thành phố Hà Nội',
+        });
+      }
+      if (call.method === 'POST' && call.path === '/places/images') {
+        return ok(
+          {
+            fileId: uploadedFileId,
+            url: `/api/v1/places/media/${uploadedFileId}`,
+            mimeType: 'image/jpeg',
+            sizeBytes: 12345,
+          },
+          201,
+        );
       }
       if (call.method === 'POST' && call.path === '/place-suggestions/duplicate-check') {
         return ok({
@@ -192,27 +245,42 @@ describe('Mobile Place Suggestions (M10: U20-U27)', () => {
     // Open U20 from Home
     await pressButton('Đề xuất địa điểm mới');
     await flush();
-    await type('Tên địa điểm *', 'Góc Học Mới');
-    await type('Địa chỉ chi tiết *', '22 Hai Bà Trưng');
 
-    // U21 map coordinate pick
-    await pressButton('Chọn vị trí trên bản đồ');
-    const webview = tree.root.findByProps({ testID: 'leaflet-webview' });
-    await act(async () => {
-      webview.props.onMessage({
-        nativeEvent: { data: JSON.stringify({ type: 'selectPoint', lat: 10.7812, lng: 106.7015 }) },
-      });
-    });
-    await pressButton('Xác nhận vị trí');
+    // Raw coordinates must NEVER be shown to user
+    expect(everything()).not.toContain('Vị trí tọa độ');
+    expect(everything()).not.toContain('10.77690');
 
-    // Trigger duplicate check -> U22 warning
+    await type('Tên địa điểm *', 'Góc Học Yên Xá');
+
+    // Enforces required Province -> Ward -> Detail Address
+    await pressButton('Tiếp tục (Kiểm tra trùng)');
+    expect(everything()).toContain('Vui lòng chọn Tỉnh / Thành phố.');
+
+    await pressLabel('Tỉnh / Thành phố *');
+    await pressLabel('Thành phố Hà Nội');
+    await flush();
+
+    await pressButton('Tiếp tục (Kiểm tra trùng)');
+    expect(everything()).toContain('Vui lòng chọn Phường / Xã.');
+
+    await pressLabel('Phường / Xã *');
+    await pressLabel('Phường Thanh Liệt');
+    await type('Địa chỉ chi tiết *', '48A1 ngõ 123 Yên Xá');
+
+    // Upload space photo from device
+    await pressLabel('Tải ảnh không gian lên');
+    await flush();
+    expect(everything()).toContain('Ảnh bìa');
+
+    // Trigger silent geocode + duplicate check -> U22 warning
     await pressButton('Tiếp tục (Kiểm tra trùng)');
     await flush();
     expect(everything()).toContain('Phát hiện địa điểm gần giống');
     expect(everything()).toContain('The Study Loft');
 
-    // Continue -> U25 confirm -> POST with Idempotency-Key
+    // Continue -> U25 confirm (still hides raw coords) -> POST with Idempotency-Key
     await pressButton('Không trùng, tiếp tục xác nhận');
+    expect(everything()).not.toContain('20.971234');
     await pressButton('Xác nhận gửi đề xuất');
     await flush();
 
@@ -222,10 +290,70 @@ describe('Mobile Place Suggestions (M10: U20-U27)', () => {
     expect(post?.body).toMatchObject({
       type: 'CREATE',
       proposedPlace: {
-        name: 'Góc Học Mới',
-        location: { lat: 10.7812, lng: 106.7015 },
+        name: 'Góc Học Yên Xá',
+        address: {
+          line1: '48A1 ngõ 123 Yên Xá',
+          provinceCode: '01',
+          wardCode: '00643',
+          displayText: '48A1 ngõ 123 Yên Xá, Phường Thanh Liệt, Thành phố Hà Nội',
+        },
+        location: { lat: 20.971234, lng: 105.798765 },
+        imageFileIds: [uploadedFileId],
+        coverFileId: uploadedFileId,
       },
     });
+  });
+
+  test('fills province, ward and exact street silently from current GPS location', async () => {
+    jest.spyOn(PermissionsAndroid, 'requestMultiple').mockResolvedValue({
+      [PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION]: PermissionsAndroid.RESULTS.GRANTED,
+      [PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION]: PermissionsAndroid.RESULTS.GRANTED,
+    } as never);
+    (NativeModules as Record<string, unknown>).DeviceMediaLocation = {
+      getCurrentPosition: jest.fn(async () => ({ lat: 21.028511, lng: 105.854199, accuracy: 12 })),
+    };
+
+    const { session } = makeSession(call => {
+      if (call.path.startsWith('/home')) {
+        return ok({ categories: [], nearby: [], topRated: [], recentlyUpdated: [] });
+      }
+      if (call.path.startsWith('/taxonomies/place-categories')) {
+        return ok(page([]));
+      }
+      if (call.path.startsWith('/locations/provinces')) {
+        return ok(page([{ id: 'p1', code: '01', name: 'Thành phố Hà Nội', active: true }]));
+      }
+      if (call.path.startsWith('/locations/wards')) {
+        return ok(page([{ id: 'w1', code: '00004', name: 'Phường Hoàn Kiếm', active: true }]));
+      }
+      if (call.path.startsWith('/locations/reverse')) {
+        return ok({
+          location: { lat: 21.028511, lng: 105.854199 },
+          line1: '15 Đinh Tiên Hoàng',
+          provinceCode: '01',
+          provinceName: 'Thành phố Hà Nội',
+          wardCode: '00004',
+          wardName: 'Phường Hoàn Kiếm',
+          displayText: '15 Đinh Tiên Hoàng, Phường Hoàn Kiếm, Thành phố Hà Nội',
+        });
+      }
+      return undefined;
+    });
+
+    await act(async () => {
+      tree = ReactTestRenderer.create(<StudySpaceApp session={session} />);
+    });
+    await flush();
+
+    await pressButton('Đề xuất địa điểm mới');
+    await flush();
+    await pressLabel('Lấy vị trí hiện tại');
+    await flush();
+
+    expect(everything()).toContain('Thành phố Hà Nội');
+    expect(everything()).toContain('Phường Hoàn Kiếm');
+    expect(everything()).toContain('Đã tự động điền địa chỉ chính xác từ vị trí hiện tại.');
+    expect(everything()).not.toContain('21.028511');
   });
 
   test('lists my suggestions (U26) and opens detail (U27) displaying rejectionReason', async () => {

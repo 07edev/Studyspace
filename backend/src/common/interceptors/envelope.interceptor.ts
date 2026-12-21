@@ -13,10 +13,10 @@ export class EnvelopeInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const http = context.switchToHttp();
     const req = http.getRequest<RequestWithId>();
-    const res = http.getResponse<{ statusCode: number }>();
+    const res = http.getResponse<{ statusCode: number; headersSent?: boolean }>();
     return next.handle().pipe(
       map(data =>
-        res.statusCode === 204
+        res.headersSent || res.statusCode === 204
           ? undefined
           : { success: true, data: data ?? null, requestId: req.requestId },
       ),
