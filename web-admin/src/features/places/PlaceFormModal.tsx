@@ -181,7 +181,9 @@ export function PlaceFormModal({ placeId, onClose }: { placeId?: string; onClose
   const [baseline, setBaseline] = useState<FormState>(() =>
     initialForm(candidate, navState?.provinceCode, navState?.wardCode),
   );
-  const [hydratedId, setHydratedId] = useState<string>();
+  // The saved version this form was filled from. Saving sends it, so the server can refuse (409) when
+  // someone else saved in between.
+  const [hydratedVersion, setHydratedVersion] = useState<number>();
   const [subModal, setSubModal] = useState<SubModal>();
   const [localError, setLocalError] = useState<string>();
   const [geoPending, setGeoPending] = useState<'reverse' | 'forward'>();
@@ -241,14 +243,25 @@ export function PlaceFormModal({ placeId, onClose }: { placeId?: string; onClose
     return () => controller.abort();
   }, [isEdit, candidate]);
 
+  const isDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(baseline), [form, baseline]);
+  const latestVersion = existingQuery.data?.version;
+  // Realtime reloads can bring a newer version while this form is open: never overwrite typed changes.
+  const changedElsewhere =
+    isEdit && isDirty && !submit.pending && hydratedVersion !== undefined && hydratedVersion !== latestVersion;
+
   useEffect(() => {
-    if (isEdit && existingQuery.data && hydratedId !== `${existingQuery.data.id}:${existingQuery.data.version}`) {
+    if (
+      isEdit &&
+      existingQuery.data &&
+      hydratedVersion !== existingQuery.data.version &&
+      (!isDirty || hydratedVersion === undefined)
+    ) {
       const next = formFromPlace(existingQuery.data);
       setForm(next);
       setBaseline(next);
-      setHydratedId(`${existingQuery.data.id}:${existingQuery.data.version}`);
+      setHydratedVersion(existingQuery.data.version);
     }
-  }, [isEdit, existingQuery.data, hydratedId]);
+  }, [isEdit, existingQuery.data, hydratedVersion, isDirty]);
 
   const provincesQuery = useApiQuery<Page<TaxonomyItem>>(
     queryKeys.taxonomies.provinces,
@@ -265,8 +278,6 @@ export function PlaceFormModal({ placeId, onClose }: { placeId?: string; onClose
     '/taxonomies/amenities',
     { query: { limit: 100 } },
   );
-
-  const isDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(baseline), [form, baseline]);
 
   // A23 - Dirty guard on browser close/refresh
   useEffect(() => {
@@ -420,7 +431,7 @@ export function PlaceFormModal({ placeId, onClose }: { placeId?: string; onClose
   });
 
   const buildPatch = (existing: Place): PlacePatch => {
-    const patch: PlacePatch = { version: existing.version };
+    const patch: PlacePatch = { version: hydratedVersion ?? existing.version };
     if (form.name.trim() !== baseline.name.trim()) patch.name = form.name.trim();
     if (form.category !== baseline.category) patch.category = form.category;
     if (form.description.trim() !== baseline.description.trim()) {
@@ -538,14 +549,15 @@ export function PlaceFormModal({ placeId, onClose }: { placeId?: string; onClose
         </>
       }
     >
-      {submit.error?.code === 'VERSION_CONFLICT' && (
+      {(changedElsewhere || submit.error?.code === 'VERSION_CONFLICT') && (
         <div className="banner-danger" role="alert">
-          Địa điểm đã được quản trị viên khác cập nhật trước đó.{' '}
+          Địa điểm vừa được cập nhật ở nơi khác. Nội dung bạn đang nhập vẫn được giữ, nhưng cần tải bản mới rồi sửa
+          lại mới lưu được.{' '}
           <Button
             variant="secondary"
             small
             onClick={() => {
-              setHydratedId(undefined);
+              setHydratedVersion(undefined);
               void existingQuery.refetch();
               submit.reset();
             }}
