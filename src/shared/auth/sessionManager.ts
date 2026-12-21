@@ -163,6 +163,18 @@ export class SessionManager {
     }
   }
 
+  /** For the realtime connection. `renew`: the server refused the current token, get another. */
+  async getAccessToken(renew = false): Promise<string | undefined> {
+    if (renew || !this.accessToken) {
+      const stored = await this.storage.get();
+      if (!stored) {
+        return undefined;
+      }
+      await this.refreshShared(stored);
+    }
+    return this.accessToken;
+  }
+
   // ---- internals ----
   private refreshShared(refreshToken: string): Promise<void> {
     // Single flight: every caller waiting on a refresh gets the same result.

@@ -96,7 +96,7 @@ Không lưu password/OTP/refresh token dạng rõ. Mobile token storage sẽ dù
 
 - Trang nghiệp vụ của Web Admin (khung, đăng nhập và component dùng chung đã có: `web-admin/README.md`).
 - PermissionGate thật cho App; U19 (quay lại hành động sau đăng nhập).
-- Yêu cầu quyền vị trí/thông báo theo luồng chức năng; hiện không yêu cầu nên từ chối quyền không chặn chế độ Khách.
+- App xin quyền vị trí một lần mỗi khi mở (`requestAppPermissions`); cập nhật vị trí ngầm chỉ kiểm tra quyền, không hiện hộp thoại; người dùng bấm nút vị trí thì mới hỏi lại. Từ chối không chặn chế độ Khách. Chọn ảnh/tệp dùng bộ chọn của hệ thống nên không cần quyền. Quyền thông báo sẽ thêm khi có push.
 - Thư viện chọn ảnh/tệp native và `FileUploader` thật (TV3); chưa có push token (cần Firebase).
 - Component dùng chung của App, query cache và UploadPicker đã có: xem [COMPONENTS.md](COMPONENTS.md).
 - Kiểm chứng iOS trên macOS và form thật có bàn phím/dirty state.

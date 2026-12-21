@@ -1,5 +1,6 @@
-import React, { type PropsWithChildren } from 'react';
+import React, { useState, type PropsWithChildren } from 'react';
 import {
+  RefreshControl,
   ScrollView,
   StyleSheet,
   type StyleProp,
@@ -12,10 +13,22 @@ export function Screen({
   children,
   bottom = false,
   contentStyle,
+  onRefresh,
 }: PropsWithChildren<{
   bottom?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
+  /** Enables pull to refresh; the spinner stays until the promise settles. */
+  onRefresh?: () => Promise<unknown>;
 }>) {
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      await onRefresh?.();
+    } finally {
+      setRefreshing(false);
+    }
+  };
   return (
     <SafeAreaView
       style={styles.safe}
@@ -27,6 +40,11 @@ export function Screen({
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.content, contentStyle]}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl refreshing={refreshing} onRefresh={refresh} colors={[colors.primary]} tintColor={colors.primary} />
+          ) : undefined
+        }
       >
         {children}
       </ScrollView>

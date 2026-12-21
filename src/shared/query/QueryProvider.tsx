@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, type PropsWithChildren } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AppState } from 'react-native';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '../api/client';
 import { useSessionManager } from '../auth/AuthProvider';
 
@@ -20,8 +21,8 @@ export const createQueryClient = () =>
         // Avoid 5-minute gcTime timers keeping Jest open after component unmount.
         gcTime: isJest ? Infinity : 5 * 60_000,
         retry: shouldRetry,
-        // There is no browser tab in a phone app; refresh explicitly (pull to refresh) instead.
-        refetchOnWindowFocus: false,
+        // "Window focus" on a phone = the app coming back to the foreground (wired to AppState below).
+        refetchOnWindowFocus: true,
         refetchOnReconnect: true,
       },
     },
@@ -51,6 +52,13 @@ export function QueryProvider({
       }
     });
   }, [session, queryClient]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => focusManager.setFocused(state === 'active'));
+    return () => {
+      sub.remove();
+      focusManager.setFocused(undefined);
+    };
+  }, []);
   useEffect(() => {
     return () => {
       if (!client) {

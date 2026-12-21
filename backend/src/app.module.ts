@@ -17,6 +17,7 @@ import { PermissionsGuard } from './modules/identity/guards/permissions.guard';
 import { FavoritesModule } from './modules/favorites/favorites.module';
 import { IdentityModule } from './modules/identity/identity.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
+import { RealtimeModule } from './modules/realtime/realtime.module';
 import { PlaceSuggestionsModule } from './modules/place-suggestions/place-suggestions.module';
 import { PlacesModule } from './modules/places/places.module';
 import { ReviewsModule } from './modules/reviews/reviews.module';
@@ -49,6 +50,7 @@ export class AppModule {
         AuditModule,
         OutboxModule,
         IdempotencyModule,
+        RealtimeModule,
         AuthModule,
         UsersModule,
         AdminUsersModule,

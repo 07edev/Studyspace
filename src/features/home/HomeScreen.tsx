@@ -113,7 +113,10 @@ export function HomeScreen() {
         : location.provinceName ?? 'Nhấn để lấy vị trí hiện tại';
 
   return (
-    <Screen contentStyle={styles.screenContent}>
+    <Screen
+      contentStyle={styles.screenContent}
+      onRefresh={() => Promise.all([homeQuery.refetch(), categoriesQuery.refetch()])}
+    >
       {/* Compact top bar */}
       <View style={styles.top}>
         <View style={styles.brandBlock}>

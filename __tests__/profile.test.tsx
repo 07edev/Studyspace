@@ -94,7 +94,7 @@ const textOf = (node: ReactTestRenderer.ReactTestInstance) =>
     .findAllByType(Text)
     .map(t => [t.props.children].flat().join(''))
     .join(' ');
-const everything = () => JSON.stringify(tree.toJSON());
+const everything = () => JSON.stringify(tree.toJSON(), (key, value) => (key === 'refreshControl' ? undefined : value));
 const modalOpen = () => tree.root.findAllByType(Modal).length === 1;
 const button = (title: string) => {
   const matches = tree.root.findAllByType(Button).filter(b => b.props.title === title);

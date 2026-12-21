@@ -115,7 +115,7 @@ const type = async (label: string, value: string) => {
   });
 };
 const texts = () =>
-  JSON.stringify(tree.toJSON());
+  JSON.stringify(tree.toJSON(), (key, value) => (key === 'refreshControl' ? undefined : value));
 const modalOpen = () => tree.root.findAllByType(Modal).length === 1;
 
 afterEach(async () => {
