@@ -11,6 +11,8 @@ import { AuthGateProvider } from '../shared/auth/AuthGate';
 import { AuthProvider, useSession } from '../shared/auth/AuthProvider';
 import type { SessionManager } from '../shared/auth/sessionManager';
 import { QueryProvider } from '../shared/query';
+import { openRealtimeSocket, RealtimeSync } from '../shared/realtime/RealtimeSync';
+import type { RealtimeSocket } from '../shared/realtime/realtimeClient';
 import { colors } from '../shared/theme/tokens';
 import { ConfirmProvider, LoadingState, Screen, ToastProvider } from '../shared/ui';
 
@@ -27,14 +29,22 @@ const theme = {
   },
 };
 
-// `session` is only injected by tests; the app builds the real one (Keychain + API).
-export default function StudySpaceApp({ session }: { session?: SessionManager }) {
+// `session` and `createSocket` are only injected by tests; the app builds the real ones. An injected
+// session without a socket runs without realtime.
+export default function StudySpaceApp({
+  session,
+  createSocket = session ? undefined : openRealtimeSocket,
+}: {
+  session?: SessionManager;
+  createSocket?: () => RealtimeSocket;
+}) {
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="dark-content" />
       <ToastProvider>
         <AuthProvider manager={session}>
           <QueryProvider>
+            {createSocket && <RealtimeSync createSocket={createSocket} />}
             <ExploreProvider>
               <ConfirmProvider>
                 <ModalCoordinator>

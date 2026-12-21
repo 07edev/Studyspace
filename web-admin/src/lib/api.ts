@@ -182,6 +182,11 @@ export function createApiClient({
       accessToken = token;
     },
     hasAccessToken: () => accessToken !== undefined,
+    /** For the realtime connection. `renew`: the server refused the current token, get another. */
+    async getAccessToken(renew = false): Promise<string | undefined> {
+      if (renew || !accessToken) await refresh();
+      return accessToken;
+    },
     refresh,
     async request<T = void>(path: string, options: RequestOptions = {}): Promise<T> {
       if (options.authenticated === false) {
