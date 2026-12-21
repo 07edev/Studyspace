@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSessionManager } from '../../shared/auth/AuthProvider';
-import { AppText, Button, TextField, useToast } from '../../shared/ui';
+import { AppText, Button, FormError, TextField, useToast } from '../../shared/ui';
 import { authApi } from './authApi';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { EMAIL_PATTERN, useDirtyGuard, useSubmit } from './formHooks';
@@ -78,11 +78,7 @@ export function LoginForm({ onAuthenticated }: { onAuthenticated: () => void }) 
         onSubmitEditing={onSubmit}
         error={local.password ?? submit.fields.password}
       />
-      {submit.message && (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-          {submit.message}
-        </AppText>
-      )}
+      <FormError>{submit.message}</FormError>
       <Button title="Đăng nhập" onPress={onSubmit} loading={submit.pending} />
       <GoogleSignInButton onAuthenticated={onAuthenticated} />
       {unverified && (
@@ -107,5 +103,4 @@ export function LoginForm({ onAuthenticated }: { onAuthenticated: () => void }) 
 }
 const styles = StyleSheet.create({
   form: { gap: 16 },
-  error: { color: '#A53636' },
 });

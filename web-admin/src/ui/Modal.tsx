@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useId, useRef, type PropsWithChildren } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, type PropsWithChildren, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from './controls';
 import { useConfirm } from './Confirm';
 
@@ -11,19 +12,24 @@ export function ModalCancel({ children = 'Hủy' }: PropsWithChildren) {
   return <Button variant="ghost" onClick={() => requestClose?.()}>{children}</Button>;
 }
 
-// Sizes follow the spec: C = confirmation / short form, L = sheet, F = full screen.
-export type ModalSize = 'C' | 'L' | 'F';
+// Sizes follow the spec: C = confirmation / short form, L = sheet, F = full screen. XL = a whole
+// detail or edit screen (what used to be a separate page).
+export type ModalSize = 'C' | 'L' | 'XL' | 'F';
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
 /**
  * Dialog with focus trap, Escape / backdrop to close and an optional "unsaved changes" guard.
- * Rendered only while open; the parent owns the open state.
+ * Rendered only while open; the parent owns the open state. Modals may be stacked: each one is a
+ * portal at the end of <body>, so the last one opened is on top. `footer` stays visible while the
+ * body scrolls; a submit button there targets its form with `form="id"`.
  */
 export function Modal({
-  title, size = 'C', onClose, dirty = false, children, confirmOverlay = false,
+  title, description, size = 'C', onClose, dirty = false, footer, children, confirmOverlay = false,
 }: PropsWithChildren<{
   title: string;
+  description?: ReactNode;
+  footer?: ReactNode;
   size?: ModalSize;
   onClose: () => void;
   // When true, closing by Escape / backdrop / X first asks "Rời khỏi form?".
@@ -58,6 +64,7 @@ export function Modal({
       return;
     }
     if (event.key !== 'Tab' || !panel.current) return;
+    event.stopPropagation(); // a modal underneath must not move the focus too
     const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
     if (items.length === 0) return;
     const firstItem = items[0];
@@ -71,25 +78,31 @@ export function Modal({
     }
   };
 
-  return (
+  return createPortal(
     <div
       className={`overlay${confirmOverlay ? ' overlay-confirm' : ''}`}
       onMouseDown={event => {
         if (event.target === event.currentTarget) void requestClose();
       }}
       onKeyDown={onKeyDown}
+      onSubmit={event => event.stopPropagation()} // React events cross portals: keep forms separate
     >
       <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className={`modal modal-${size}`}>
         <div className="modal-head">
-          <h2 id={titleId}>{title}</h2>
+          <div className="modal-title">
+            <h2 id={titleId}>{title}</h2>
+            {description && <p className="muted">{description}</p>}
+          </div>
           <button type="button" className="icon-btn" aria-label="Đóng" onClick={() => void requestClose()}>
             <X size={20} aria-hidden />
           </button>
         </div>
         <CloseContext.Provider value={() => void requestClose()}>
           <div className="modal-body">{children}</div>
+          {footer && <div className="modal-foot">{footer}</div>}
         </CloseContext.Provider>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

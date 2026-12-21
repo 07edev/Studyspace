@@ -34,7 +34,8 @@ và thêm origin của web vào `CORS_ORIGINS` của backend.
 
 ```
 src/
-  app/        App (routes), AdminShell (menu + thanh trên), Providers, registry.tsx  <- danh sách trang
+  app/        App (routes), AdminShell (menu + tài khoản), Providers, registry.tsx  <- danh sách trang
+              ModalHost.tsx  <- danh sách modal mở theo đường dẫn, modalStack.tsx (useModals)
   auth/       AuthProvider (phiên), permissions.ts (can), guards.tsx (RequireAdmin, PermissionGate)
   lib/        api.ts (client), query.ts (TanStack Query + queryKeys + usePagedQuery)
   features/   users/ (ADM-03/04, A04–A07), admins/ (ADM-05, A08–A11), stats/ (ADM-02, ADM-24), audit/ (ADM-25, A50, A51)
@@ -49,7 +50,7 @@ nên App và Web dùng chung một định nghĩa.
 ## Dùng lại phần của TV1
 
 - `UserStatusDialog` (`features/users`): hộp khóa/mở khóa có lý do ≥ 10 ký tự. TV3 dùng cho A48 (xử lý tài khoản liên quan).
-- `ContentTab` trong `UserDetailPage`: tab Bài viết/Tài liệu/Đánh giá/Đề xuất đang hiện danh sách chung (`title`/`name`/`id`); chủ sở hữu dữ liệu thay bằng cột của mình khi nối backend.
+- `ContentTab` trong `UserDetailModal`: tab Bài viết/Tài liệu/Đánh giá/Đề xuất đang hiện danh sách chung (`title`/`name`/`id`); chủ sở hữu dữ liệu thay bằng cột của mình khi nối backend.
 - `PermissionMatrix` (`features/admins`): bảng quyền theo mục × thao tác. Module mới dùng thao tác nào thì thêm vào `PERMISSION_CATALOG`.
 - `ModalCancel`: nút Hủy trong form của `Modal`; **luôn dùng nút này**, không tự gọi `onClose`, để hộp "Rời khỏi form?" hoạt động.
 
@@ -59,11 +60,21 @@ nên App và Web dùng chung một định nghĩa.
 - Số liệu của bạn lên dashboard/thống kê: đăng ký nguồn ở **backend** (`StatsRegistry`, xem `backend/README.md`); Web tự hiện khi có. Muốn thêm một chuỗi mới vào ADM-24, thêm vào `SERIES` trong `features/stats/ActivityPage.tsx` và vào backend.
 - Nhãn tiếng Việt cho hành động/đối tượng trong nhật ký: thêm vào `features/audit/audit.ts` (chưa có thì hiện mã gốc).
 
+## Modal thay cho chuyển trang
+
+Chỉ menu mới đổi trang. Nút bấm trong trang (xem, thêm, sửa, nhập, duyệt, hàng chờ ở Tổng quan) mở modal **trên trang đang xem**, nên bộ lọc và vị trí trong danh sách được giữ nguyên.
+
+- `const { open } = useModals(); open('place', id)` mở modal xếp lên trên cùng; đóng thì về đúng lớp bên dưới.
+- Modal đang mở nằm trong URL (`/places?open=place:ID&open=place-edit:ID`): tải lại trang, nút Back/Forward và gửi link đều hoạt động. Link cũ như `/places/:id`, `/places/new`, `/users/:id` tự mở danh sách kèm modal.
+- Thêm loại mới: thêm tên vào `MODAL_KINDS` (`modalStack.tsx`) và một dòng trong `MODALS` (`ModalHost.tsx`) kèm quyền cần có. Modal không cần link riêng (xác nhận, nhập lý do) thì dùng `useState` trong trang như trước.
+- Không dùng `<Link>`/`navigate` cho nút trong trang.
+- Giới hạn: nút Back của trình duyệt đóng form mà **không** hỏi "Rời khỏi form?" (Esc, X, bấm nền và Hủy thì có hỏi).
+
 ## Thêm một trang (TV2 / TV3)
 
 1. Viết trang trong thư mục của bạn, ví dụ `src/features/places/PlacesPage.tsx`.
-2. Trong `src/app/registry.tsx`, tìm dòng của trang và **thay `element`** (chỉ sửa dòng của mình). Trang chi tiết (ví dụ
-   `places/:placeId`) thêm vào `extraRoutes` của cùng dòng.
+2. Trong `src/app/registry.tsx`, tìm dòng của trang và **thay `element`** (chỉ sửa dòng của mình). Màn chi tiết/thêm/sửa làm thành modal
+   (xem mục trên); nếu cần đường dẫn riêng thì thêm `OpenModalRoute` vào `extraRoutes` của cùng dòng.
 3. Menu, đường dẫn và kiểm tra quyền (`access`) tự có từ dòng đó. Trang không đủ quyền hiện "Bạn không có quyền truy cập trang này".
 
 Quyền nút bấm bên trong trang: `<PermissionGate access={{ module: 'PLACES', action: 'UPDATE' }}><Button>Sửa</Button></PermissionGate>`.
@@ -75,8 +86,9 @@ Quyền nút bấm bên trong trang: `<PermissionGate access={{ module: 'PLACES'
 | --- | --- |
 | `Button` | `variant`: primary, secondary, ghost, danger; `loading`, `block`, `small` |
 | `TextField`, `TextArea`, `SelectField`, `Checkbox` | Form; có `label`, `error`, `hint` và gắn `aria-*` đúng |
+| `Tabs`, `LinkButton` | Chia tab trong modal; chữ dạng link nhưng mở modal |
 | `Badge`, `Card`, `PageHeader` | Trạng thái, khối nội dung, tiêu đề trang |
-| `Modal` | `size`: **C** hộp nhỏ/xác nhận, **L** sheet, **F** toàn màn hình. Có khóa Tab trong hộp, Esc/bấm nền để đóng, `dirty` để hỏi "Rời khỏi form?" |
+| `Modal` | `size`: **C** hộp nhỏ/xác nhận, **L** sheet, **XL** màn chi tiết/biểu mẫu lớn, **F** toàn màn hình. `footer` là hàng nút luôn hiện khi cuộn. Xếp lớp được. Có khóa Tab trong hộp, Esc/bấm nền để đóng, `dirty` để hỏi "Rời khỏi form?" |
 | `useConfirm()` | `if (await confirm({ title: 'Xóa?', destructive: true })) …` — nút Hủy được focus sẵn |
 | `useToast()` | `toast('Đã lưu.')`, `toast('Lỗi…', 'error')` |
 | `DataTable` + `Pagination` | Danh sách phân trang theo `Page<T>`: tải lần đầu, lỗi + thử lại, rỗng, giữ dữ liệu cũ khi tải trang mới |

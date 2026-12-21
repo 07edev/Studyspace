@@ -5,7 +5,7 @@ NestJS 11 + MongoDB (Mongoose 9). API prefix `/api/v1`, Swagger at `/api/docs` (
 ## Chạy
 
 1. Cần MongoDB đang chạy (local `mongodb://127.0.0.1:27017` hoặc Atlas).
-2. `cp .env.example .env`, điền `JWT_ACCESS_SECRET` (>= 32 ký tự) và `MONGODB_URI`.
+2. `cp .env.example .env`, điền `JWT_ACCESS_SECRET` (>= 32 ký tự), `MONGODB_URI`, `BREVO_API_KEY` và `BREVO_SENDER_EMAIL` (xem `docs/EMAIL_SETUP.md`).
    Sinh secret: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`
 3. `npm install`
 4. `npm run start:dev` (hoặc `npm run build && npm start`)
@@ -58,11 +58,10 @@ hoặc đổi quyền có hiệu lực ngay.
 - MOBILE nhận `refreshToken` trong body. WEB_ADMIN nhận cookie `ss_refresh` (HttpOnly, SameSite=Strict, path `/api/v1/auth`);
   refresh bằng cookie bắt buộc header `X-Requested-With: XMLHttpRequest`.
 - `POST /auth/login` và `GET /auth/me` trả thêm `user.admin { status, permissions }` cho ADMIN/SUPER_ADMIN (Web Admin dùng để vẽ menu; server vẫn kiểm quyền ở mọi API).
-- Super Admin đầu tiên (chỉ dev): `SEED_ADMIN_PASSWORD='...' npm run seed:admin` (bỏ biến để tự sinh mật khẩu, in một lần; chạy lại không tạo thêm tài khoản; `-- --reset-password` để đặt lại; từ chối khi `NODE_ENV=production`).
+- Super Admin đầu tiên (chỉ dev): đặt `SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD` trong `.env` (hoặc trên dòng lệnh) rồi `npm run seed:admin` (để trống mật khẩu để tự sinh mật khẩu, in một lần; chạy lại không tạo thêm tài khoản; `-- --reset-password` để đặt lại; từ chối khi `NODE_ENV=production`).
 - OTP: 6 số, HMAC theo secret, hết hạn 5 phút, tối đa 5 lần thử, cooldown 60 giây (429 + `Retry-After`).
 - Mật khẩu: scrypt; 10-72 ký tự, có chữ hoa, chữ thường, chữ số.
-- Email: gửi OTP qua SMTP khi có `SMTP_HOST` (bắt buộc ở production, thiếu thì không khởi động). Không có SMTP (chỉ dev)
-  thì OTP in ra log. Chọn nhà cung cấp và cấu hình: `docs/EMAIL_SETUP.md`. Thử nhanh: `npm run mail:test -- <email>`.
+- Email: toàn bộ email hệ thống (OTP đăng ký, đặt lại mật khẩu, đổi email, lời mời Admin) gửi qua **Brevo Transactional Email API** (`BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME`), bắt buộc ở cả `development` và `production` (chỉ dùng mock trong `NODE_ENV=test`). Hướng dẫn cấu hình: `docs/EMAIL_SETUP.md`. Thử nhanh: `npm run mail:test -- <email>`.
 - SMS: chưa tích hợp có chủ đích; đổi số điện thoại trả `503 SMS_NOT_CONFIGURED`.
 - Google: đặt `GOOGLE_CLIENT_IDS` (hướng dẫn tạo OAuth client: `docs/GOOGLE_SIGNIN_SETUP.md`); token được xác minh
   chữ ký/iss/aud/exp qua `google-auth-library`.
@@ -95,6 +94,8 @@ Cấu hình `FILE_S3_BUCKET`, `FILE_S3_REGION`, tùy chọn `FILE_S3_ENDPOINT` (
 và `CLAMAV_HOST`/`CLAMAV_PORT`. AWS workload identity được ưu tiên; nếu dùng access key thì
 cấu hình cả `FILE_S3_ACCESS_KEY_ID` và `FILE_S3_SECRET_ACCESS_KEY` qua secret store. Production
 từ chối khởi động nếu thiếu bucket hoặc scanner. `.env.example` chỉ chứa tên biến, không có secret.
+**Máy dev không cần S3 hay ClamAV:** khi `FILE_S3_BUCKET` để trống và `NODE_ENV` khác production, tệp lưu ở thư mục `backend/.uploads` (đổi bằng `FILE_LOCAL_DIR`; đã gitignore) qua URL ký ngắn hạn `/api/v1/files/local/...` — cùng luồng `initiate → PUT → complete` như S3, cùng kiểm tra size/Content-Type/chữ ký byte/checksum. Bộ quét thay thế chỉ chặn chuỗi thử EICAR và **không phải bộ quét virus**. Đường `/files/local` trả 404 ở production và không bao giờ được chọn ở đó. URL trả về là đường dẫn tương đối; App ghép với địa chỉ API (`resolveApiUrl` trong `src/shared/config.ts`).
+
 Mặc định URL upload/access hết hạn sau 10/5 phút; hạn mức mặc định là 100 MB mỗi 24 giờ,
 có thể đổi qua `FILE_DAILY_QUOTA_BYTES`. Ảnh giới hạn 10 MB; tài liệu/bằng chứng giới hạn 20 MB.
 
@@ -122,6 +123,13 @@ onModuleInit() {
 
   Chưa đăng ký thì trường/chuỗi đó **vắng mặt** trong phản hồi (Web hiện "—", không phải 0). Giá trị sai (âm, không nguyên, trường lạ) bị bỏ; nguồn ném lỗi bị bỏ qua và nêu trong `failedSources`.
   `window = { from, to }` là khoảng nửa mở `[from, to)` theo `Date`. Sau thao tác kiểm duyệt phía Web, gọi `queryClient.invalidateQueries({ queryKey: queryKeys.stats.all })` để dashboard làm mới.
+
+## Realtime
+
+- `WS /api/v1/realtime` (`src/modules/realtime`): sau mỗi lần ghi thành công, server gửi `{type:'changed', topics:[...]}` cho App và Web Admin đang mở. Chỉ có **tên loại dữ liệu**, không có nội dung; client tải lại qua API thường nên mọi kiểm tra quyền giữ nguyên.
+- Ai nhận gì: `places`, `reviews`, `posts`, `comments`, `documents` tới mọi người (cả khách). Topic còn lại chỉ tới quản trị viên và người liên quan. Client đăng nhập bằng tin nhắn `{type:'auth', token}` sau khi mở kết nối (token không nằm trong URL).
+- **TV2/TV3 thêm route ghi mới:** thêm một dòng vào `RULES` trong `realtime.topics.ts`; không cần sửa service. Thay đổi không đến từ request (job, outbox) thì inject `RealtimeService` và gọi `publish(topics, userIds)` sau khi đã commit. Topic mới phải thêm cả ở `src/shared/contracts/realtime.ts` và bảng `QUERY_ROOTS` của App/Web.
+- Giới hạn: danh sách kết nối nằm trong bộ nhớ của một tiến trình; chạy nhiều instance cần bus chung (ví dụ Redis). Script chạy riêng (`seed:*`, `import:places`) không phát sự kiện. Proxy phía trước phải cho phép nâng cấp WebSocket.
 
 ## Users (I02)
 

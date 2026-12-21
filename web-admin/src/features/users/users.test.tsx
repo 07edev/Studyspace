@@ -97,7 +97,7 @@ describe('ADM-03 users list', () => {
   });
 });
 
-describe('A06 quick view', () => {
+describe('User modal opened from the list (A06)', () => {
   const detail = { user: userRow({ phone: '+84*****67' }), postCount: 3, moderationHistory: [] };
 
   it('loads the user only when opened and shows counts, using a dash where a count is not available', async () => {
@@ -105,19 +105,20 @@ describe('A06 quick view', () => {
       ...signedIn(),
       'GET /admin/users': () => ok(page([userRow()])),
       'GET /admin/users/user1': () => ok(detail),
+      'GET /admin/users/user1/posts': () => ok(page([])),
     });
     renderApp('/users');
     await screen.findByText('An Nguyen');
     expect(api.count('GET /admin/users/user1')).toBe(0);
-    await userEvent.click(screen.getByRole('button', { name: 'Xem nhanh an@example.test' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Thông tin người dùng' });
+    await userEvent.click(screen.getByRole('button', { name: 'Xem an@example.test' }));
+    const dialog = await screen.findByRole('dialog', { name: 'An Nguyen' });
     expect(await within(dialog).findByText('+84*****67')).toBeInTheDocument();
     const counts = within(within(dialog).getByLabelText('Nội dung của người dùng'));
     expect(counts.getByText('3')).toBeInTheDocument();
     expect(counts.getAllByText('—').length).toBe(3); // documents, reviews, suggestions
   });
 
-  it('closes and tells the admin when the user no longer exists', async () => {
+  it('tells the admin when the user no longer exists, and goes back to the list', async () => {
     mockApi({
       ...signedIn(),
       'GET /admin/users': () => ok(page([userRow()])),
@@ -125,8 +126,10 @@ describe('A06 quick view', () => {
     });
     renderApp('/users');
     await screen.findByText('An Nguyen');
-    await userEvent.click(screen.getByRole('button', { name: 'Xem nhanh an@example.test' }));
-    expect(await screen.findByText('Người dùng này không còn tồn tại.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Xem an@example.test' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Không tìm thấy người dùng')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 });
@@ -204,10 +207,11 @@ describe('A04 / A05 lock and unlock', () => {
   });
 });
 
-describe('ADM-04 user detail', () => {
+describe('ADM-04 user detail (old address opens the modal over the list)', () => {
   const detail = { user: userRow(), postCount: 2, moderationHistory: [] };
   const routes = (extra: Record<string, () => Response> = {}) => ({
     ...signedIn(canUpdate),
+    'GET /admin/users': () => ok(page([])),
     'GET /admin/users/user1': () => ok(detail),
     'GET /admin/users/user1/posts': () => ok(page([{ id: 'p1', title: 'Bài đầu tiên' }])),
     ...extra,
@@ -223,8 +227,8 @@ describe('ADM-04 user detail', () => {
     expect(await screen.findByText('Dữ liệu này chưa sẵn sàng')).toBeInTheDocument();
   });
 
-  it('shows a not-found page for an unknown user', async () => {
-    mockApi({ ...signedIn(canUpdate), 'GET /admin/users/zzz': () => fail(404, 'NOT_FOUND', 'Không tìm thấy người dùng.') });
+  it('says so for an unknown user', async () => {
+    mockApi({ ...signedIn(canUpdate), 'GET /admin/users': () => ok(page([])), 'GET /admin/users/zzz': () => fail(404, 'NOT_FOUND', 'Không tìm thấy người dùng.') });
     renderApp('/users/zzz');
     expect(await screen.findByText('Không tìm thấy người dùng', { selector: 'h2' })).toBeInTheDocument();
   });
@@ -249,6 +253,7 @@ describe('ADM-04 user detail', () => {
   it('lets a Super Admin lock an admin account from the detail page', async () => {
     mockApi({
       ...signedIn(superAdmin()),
+      'GET /admin/users': () => ok(page([])),
       'GET /admin/users/ad1': () => ok({ user: userRow({ id: 'ad1', role: 'ADMIN', profile: { displayName: 'Admin Mot' } }), moderationHistory: [] }),
       'GET /admin/users/ad1/posts': () => fail(503, 'CONTENT_NOT_CONNECTED', 'x'),
     });

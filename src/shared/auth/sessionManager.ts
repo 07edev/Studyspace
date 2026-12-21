@@ -18,6 +18,8 @@ export type SessionState = {
   user?: User;
   // Why a previous session ended, so the UI can explain it (U57). Cleared on next login.
   endedReason?: 'expired' | 'suspended';
+  // Guest only because the server could not be reached: a stored login is waiting for restore().
+  restorePending?: boolean;
 };
 
 /**
@@ -34,6 +36,7 @@ export class SessionManager {
   private state: SessionState = { status: 'restoring' };
   private accessToken?: string;
   private refreshing?: Promise<void>;
+  private restoring?: Promise<void>;
   private listeners = new Set<() => void>();
 
   constructor(
@@ -55,15 +58,25 @@ export class SessionManager {
   }
 
   // ---- lifecycle ----
-  /** Called once at startup: turns a stored refresh token back into a session, if still valid. */
-  async restore(): Promise<void> {
+  /**
+   * Turns a stored refresh token back into a session, if still valid. Called at startup, and again
+   * while `restorePending`. Calls made at the same time share one attempt.
+   */
+  restore(): Promise<void> {
+    this.restoring ??= this.runRestore().finally(() => {
+      this.restoring = undefined;
+    });
+    return this.restoring;
+  }
+
+  private async runRestore(): Promise<void> {
     const stored = await this.storage.get();
     if (!stored) {
       this.setState({ status: 'guest' });
       return;
     }
     try {
-      await this.refreshTokens(stored);
+      await this.refreshShared(stored);
       const user = await this.api.request<User>('/auth/me', {
         accessToken: this.accessToken,
       });
@@ -72,15 +85,16 @@ export class SessionManager {
       if (this.isSessionRejection(error)) {
         await this.endLocally(error);
       } else {
-        // Offline at launch: keep the stored token so the next launch can retry.
+        // Server unreachable: keep the stored token and try again later (see AuthProvider).
         this.accessToken = undefined;
-        this.setState({ status: 'guest' });
+        this.setState({ status: 'guest', restorePending: true });
       }
     }
   }
 
   /** Stores the result of login / register-verify / Google login. */
   async startSession(session: AuthSession): Promise<void> {
+    await this.restoring; // a late restore must not replace the login the person just made
     const { accessToken, refreshToken } = session.tokens;
     if (!refreshToken) {
       throw new ApiError('INVALID_RESPONSE', 'Phản hồi từ dịch vụ chưa hợp lệ.');
@@ -161,6 +175,18 @@ export class SessionManager {
         throw retryError;
       }
     }
+  }
+
+  /** For the realtime connection. `renew`: the server refused the current token, get another. */
+  async getAccessToken(renew = false): Promise<string | undefined> {
+    if (renew || !this.accessToken) {
+      const stored = await this.storage.get();
+      if (!stored) {
+        return undefined;
+      }
+      await this.refreshShared(stored);
+    }
+    return this.accessToken;
   }
 
   // ---- internals ----

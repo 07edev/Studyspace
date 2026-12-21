@@ -1,18 +1,18 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
-import { ReportsModule } from '../reports/reports.module';
 import { AdminUsersController } from './admin-users.controller';
 import { AdminUsersService } from './admin-users.service';
-import { UserContentRef } from './ports';
-import { Tv3UserContentRef } from '../reports/user-content-ref';
+import { UserContentRef, UserContentRegistry } from './ports';
 
+@Global()
 @Module({
-  imports: [AuthModule, ReportsModule],
+  imports: [AuthModule],
   controllers: [AdminUsersController],
   providers: [
     AdminUsersService,
-    { provide: UserContentRef, useExisting: Tv3UserContentRef },
+    UserContentRegistry,
+    { provide: UserContentRef, useExisting: UserContentRegistry },
   ],
-  exports: [AdminUsersService],
+  exports: [AdminUsersService, UserContentRegistry],
 })
 export class AdminUsersModule {}

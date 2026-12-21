@@ -3,8 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSessionManager } from '../../shared/auth/AuthProvider';
 import type { ContactChallenge } from '../../shared/contracts/auth';
-import { colors } from '../../shared/theme/tokens';
-import { AppText, Button, TextField, useToast } from '../../shared/ui';
+import { AppText, Button, FormError, TextField, useToast } from '../../shared/ui';
 import { useDirtyGuard, useSubmit } from '../auth/formHooks';
 import { profileApi } from './profileApi';
 
@@ -53,11 +52,7 @@ export function ContactVerifyForm({ challenge }: { challenge: ContactChallenge }
         onSubmitEditing={onConfirm}
         error={local ?? submit.fields.otp}
       />
-      {submit.message && (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-          {submit.message}
-        </AppText>
-      )}
+      <FormError>{submit.message}</FormError>
       <Button title="Xác nhận" onPress={onConfirm} loading={submit.pending} />
       <Button
         variant="ghost"
@@ -74,5 +69,4 @@ export function ContactVerifyForm({ challenge }: { challenge: ContactChallenge }
 const styles = StyleSheet.create({
   form: { gap: 16 },
   bold: { fontWeight: '700' },
-  error: { color: colors.error },
 });

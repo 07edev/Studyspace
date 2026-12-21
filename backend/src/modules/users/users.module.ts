@@ -1,18 +1,20 @@
 import { Module } from '@nestjs/common';
 import { FilesModule } from '../files/files.module';
+import { TaxonomyModule } from '../taxonomy/taxonomy.module';
+import { Tv2TaxonomyRef } from '../taxonomy/tv2-taxonomy-ref.service';
 import {
-  NotConnectedTaxonomyRef,
   TaxonomyRef,
 } from './ports';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 
 @Module({
-  imports: [FilesModule],
+  imports: [TaxonomyModule, FilesModule],
   controllers: [UsersController],
   providers: [
     UsersService,
-    { provide: TaxonomyRef, useClass: NotConnectedTaxonomyRef },
+    // TV2 taxonomy; FileReadyRef comes from FilesModule (TV3).
+    { provide: TaxonomyRef, useExisting: Tv2TaxonomyRef },
   ],
   exports: [UsersService, TaxonomyRef],
 })

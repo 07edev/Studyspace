@@ -1,10 +1,25 @@
-export type SmtpConfig = {
-  host: string;
-  port: number;
-  secure: boolean;
-  user?: string;
-  pass?: string;
-  from: string;
+export type BrevoConfig = {
+  apiKey: string;
+  senderEmail: string;
+  senderName: string;
+  apiUrl: string;
+  timeoutMs: number;
+};
+
+export type PlaceProvidersConfig = {
+  osmOverpassUrl: string;
+  osmOverpassMirrors?: string[];
+  osmNominatimUrl: string;
+  photonApiUrl?: string;
+  osmUserAgent: string;
+  wikidataApiUrl: string;
+  googlePlacesApiKey?: string;
+  geoapifyApiKey?: string;
+  goongApiKey?: string;
+  candidateTokenTtlSeconds: number;
+  providerTimeoutMs: number;
+  providerMaxConcurrency?: number;
+  providerCacheTtlMs?: number;
 };
 
 export type FileStorageConfig = {
@@ -20,6 +35,8 @@ export type FileStorageConfig = {
   clamAvHost?: string;
   clamAvPort: number;
   clamAvTimeoutMs: number;
+  // Development only: where LocalFileStorage keeps files (default <cwd>/.uploads).
+  localDir?: string;
 };
 
 export type AppConfig = {
@@ -33,10 +50,11 @@ export type AppConfig = {
   otpMaxAttempts: number;
   otpCooldownSeconds: number;
   googleClientIds: string[];
-  smtp?: SmtpConfig;
+  brevo?: BrevoConfig;
   files?: FileStorageConfig;
   disableRateLimit: boolean;
   corsOrigins: string[];
+  placeProviders?: PlaceProvidersConfig;
 };
 
 export const APP_CONFIG = 'APP_CONFIG';
@@ -52,8 +70,19 @@ const list = (value: string | undefined) =>
     .map(s => s.trim())
     .filter(Boolean);
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DEFAULT_BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
+
+export type LoadConfigOptions = {
+  /** Overrides whether Brevo credentials are required (default: true outside NODE_ENV=test). */
+  requireBrevo?: boolean;
+};
+
 // Fails fast on missing/weak secrets instead of silently running insecurely.
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+export function loadConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  options: LoadConfigOptions = {},
+): AppConfig {
   const secret = env.JWT_ACCESS_SECRET ?? '';
   if (secret.length < 32) {
     throw new Error('JWT_ACCESS_SECRET must be set and at least 32 characters');
@@ -62,24 +91,34 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('MONGODB_URI is required');
   }
   const nodeEnv = env.NODE_ENV ?? 'development';
-  const smtpPort = int(env.SMTP_PORT, 587);
-  const smtp: SmtpConfig | undefined = env.SMTP_HOST
-    ? {
-        host: env.SMTP_HOST,
-        port: smtpPort,
-        // Port 465 is implicit TLS; 587 upgrades with STARTTLS.
-        secure: env.SMTP_SECURE ? env.SMTP_SECURE === 'true' : smtpPort === 465,
-        user: env.SMTP_USER || undefined,
-        pass: env.SMTP_PASS || undefined,
-        from: env.MAIL_FROM ?? '',
-      }
-    : undefined;
-  if (smtp && !smtp.from) {
-    throw new Error('MAIL_FROM is required when SMTP_HOST is set');
-  }
-  if (nodeEnv === 'production' && !smtp) {
-    // Without email nobody can verify an account or reset a password.
-    throw new Error('SMTP_HOST (and MAIL_FROM) must be configured in production');
+  const requireBrevo = options.requireBrevo ?? nodeEnv !== 'test';
+  const brevoApiKey = env.BREVO_API_KEY?.trim() ?? '';
+  const brevoSenderEmail = env.BREVO_SENDER_EMAIL?.trim() ?? '';
+  const brevoSenderName = env.BREVO_SENDER_NAME?.trim() || 'StudySpace';
+  const brevoApiUrl = env.BREVO_API_URL?.trim() || DEFAULT_BREVO_API_URL;
+  const brevoTimeoutMs = int(env.BREVO_TIMEOUT_MS, 15_000);
+
+  let brevo: BrevoConfig | undefined;
+  const shouldConfigureBrevo =
+    requireBrevo ||
+    (options.requireBrevo === undefined && Boolean(brevoApiKey || brevoSenderEmail));
+  if (shouldConfigureBrevo) {
+    if (!brevoApiKey) {
+      throw new Error('BREVO_API_KEY is required (see docs/EMAIL_SETUP.md)');
+    }
+    if (!brevoSenderEmail || !EMAIL_RE.test(brevoSenderEmail)) {
+      throw new Error('BREVO_SENDER_EMAIL must be a valid verified sender email in Brevo');
+    }
+    if (!/^https?:\/\//i.test(brevoApiUrl)) {
+      throw new Error('BREVO_API_URL must be an http(s) URL');
+    }
+    brevo = {
+      apiKey: brevoApiKey,
+      senderEmail: brevoSenderEmail,
+      senderName: brevoSenderName,
+      apiUrl: brevoApiUrl,
+      timeoutMs: brevoTimeoutMs,
+    };
   }
   const s3AccessKeyId = env.FILE_S3_ACCESS_KEY_ID || undefined;
   const s3SecretAccessKey = env.FILE_S3_SECRET_ACCESS_KEY || undefined;
@@ -101,6 +140,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     clamAvHost: env.CLAMAV_HOST || undefined,
     clamAvPort: int(env.CLAMAV_PORT, 3310),
     clamAvTimeoutMs: int(env.CLAMAV_TIMEOUT_MS, 30_000),
+    localDir: env.FILE_LOCAL_DIR || undefined,
   };
   if (nodeEnv === 'production' && (!files.s3Bucket || !files.clamAvHost)) {
     throw new Error('FILE_S3_BUCKET and CLAMAV_HOST must be configured in production');
@@ -116,10 +156,33 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     otpMaxAttempts: int(env.OTP_MAX_ATTEMPTS, 5),
     otpCooldownSeconds: int(env.OTP_COOLDOWN_SECONDS, 60),
     googleClientIds: list(env.GOOGLE_CLIENT_IDS),
-    smtp,
+    brevo,
     files,
     // Only honoured outside production so it cannot be left on by mistake.
     disableRateLimit: env.RATE_LIMIT_DISABLED === 'true' && nodeEnv !== 'production',
     corsOrigins: list(env.CORS_ORIGINS),
+    placeProviders: {
+      osmOverpassUrl: env.OSM_OVERPASS_URL || 'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+      osmOverpassMirrors: (() => {
+        const custom = list(env.OSM_OVERPASS_MIRRORS);
+        if (custom.length > 0) return custom;
+        return [
+          'https://overpass-api.de/api/interpreter',
+          'https://overpass.private.coffee/api/interpreter',
+          'https://overpass.kumi.systems/api/interpreter',
+        ];
+      })(),
+      osmNominatimUrl: env.OSM_NOMINATIM_URL || 'https://nominatim.openstreetmap.org',
+      photonApiUrl: env.PHOTON_API_URL || 'https://photon.komoot.io',
+      osmUserAgent: env.OSM_USER_AGENT || 'StudySpaceG1/1.0 (+https://studyspace.local)',
+      wikidataApiUrl: env.WIKIDATA_API_URL || 'https://www.wikidata.org/w/api.php',
+      googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY?.trim() || undefined,
+      geoapifyApiKey: env.GEOAPIFY_API_KEY?.trim() || undefined,
+      goongApiKey: env.GOONG_API_KEY?.trim() || undefined,
+      candidateTokenTtlSeconds: int(env.PLACE_CANDIDATE_TOKEN_TTL_SECONDS, 900),
+      providerTimeoutMs: int(env.PLACE_PROVIDER_TIMEOUT_MS, 9000),
+      providerMaxConcurrency: int(env.PLACE_PROVIDER_MAX_CONCURRENCY, 4),
+      providerCacheTtlMs: int(env.PLACE_PROVIDER_CACHE_TTL_MS, 300_000),
+    },
   };
 }

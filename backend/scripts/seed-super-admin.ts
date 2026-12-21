@@ -1,4 +1,4 @@
-// Usage:
+// Usage (SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD can also be set in backend/.env; empty = default):
 //   SEED_ADMIN_EMAIL=admin@studyspace.local SEED_ADMIN_PASSWORD='Str0ngPassword!' npm run seed:admin
 //   npm run seed:admin -- --reset-password      (also replace the password of an existing account)
 //
@@ -18,13 +18,13 @@ import { AdminProfile, AdminProfileSchema } from '../src/modules/identity/schema
 import { User, UserSchema } from '../src/modules/identity/schemas/user.schema';
 
 async function main() {
-  const config = loadConfig();
+  const config = loadConfig(process.env, { requireBrevo: false });
   if (config.nodeEnv === 'production') {
     throw new Error('Refusing to seed an admin account with NODE_ENV=production.');
   }
-  const email = normalizeEmail(process.env.SEED_ADMIN_EMAIL ?? 'admin@studyspace.local');
+  const email = normalizeEmail(process.env.SEED_ADMIN_EMAIL || 'admin@studyspace.local');
   const resetPassword = process.argv.includes('--reset-password');
-  const supplied = process.env.SEED_ADMIN_PASSWORD;
+  const supplied = process.env.SEED_ADMIN_PASSWORD || undefined; // empty in .env = generate one
   // Generated passwords satisfy the strength rules: upper + lower + digit, 18 chars.
   const generated = `Aa1${randomBytes(9).toString('base64url')}`;
   const password = supplied ?? generated;

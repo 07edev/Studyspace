@@ -5,6 +5,7 @@ import { ApiException } from '../../common/api-error';
 import { Role } from '../../common/enums';
 import type { IdentityContext } from '../../common/identity';
 import { escapeRegex, pageParams, toPage } from '../../common/utils/page';
+import { UserContentRegistry } from '../admin-users/ports';
 import { AuditService } from '../audit/audit.service';
 import { FileAccessRegistry } from '../files/file-access.registry';
 import { FilePurpose } from '../files/file.schema';
@@ -44,9 +45,15 @@ export class DocumentsService implements OnModuleInit {
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
     private readonly stats: StatsRegistry,
+    private readonly userContent: UserContentRegistry,
   ) {}
 
   onModuleInit() {
+    // Shown on the admin user page (ADM-04) through TV1's registry.
+    this.userContent.register('documents', {
+      count: userId => this.userContentCount(userId),
+      list: (userId, paging) => this.mine(userId, paging),
+    });
     this.fileAccess.register(
       FilePurpose.DOCUMENT,
       'documents',

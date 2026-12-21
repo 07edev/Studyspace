@@ -6,9 +6,11 @@ import type { ReactNode } from 'react';
 import type { Access } from '../auth/permissions';
 import { AdminsPage } from '../features/admins/AdminsPage';
 import { AuditPage } from '../features/audit/AuditPage';
+import { PlacesPage } from '../features/places/PlacesPage';
+import { ReviewsPage } from '../features/reviews/ReviewsPage';
 import { ActivityPage } from '../features/stats/ActivityPage';
 import { DashboardPage } from '../features/stats/DashboardPage';
-import { UserDetailPage } from '../features/users/UserDetailPage';
+import { SuggestionsPage } from '../features/suggestions/SuggestionsPage';
 import { UsersPage } from '../features/users/UsersPage';
 import {
   CommentsAdminPage,
@@ -18,14 +20,15 @@ import {
   ReportDetailPage,
   ReportsAdminPage,
 } from '../features/content/ContentPages';
-import { PendingPage } from '../pages/PendingPage';
+import { OpenModalRoute } from './modalStack';
 
 /**
  * The single list of Web Admin pages. Adding a page = adding one entry here; the menu, the route
  * and the permission check all come from it. Do not edit other people's entries.
  *
- * - `element`: the page. Until it is built it is a <PendingPage>; the owner replaces it.
- * - `extraRoutes`: detail pages of the same module (e.g. `users/:userId`), same permission.
+ * - `element`: the page (`pages/PendingPage` is there for a page that is planned but not built yet).
+ * - `extraRoutes`: other addresses of the same module, same permission. Details, create and edit are
+ *   modals (see `ModalHost.tsx`), so these only open the list with the right modal on top.
  */
 export type AdminPage = {
   id: string; // page id from the spec, e.g. ADM-03
@@ -39,9 +42,6 @@ export type AdminPage = {
   extraRoutes?: { path: string; element: ReactNode }[];
 };
 
-const pending = (id: string, owner: AdminPage['owner'], title: string, needs?: string) => (
-  <PendingPage id={id} owner={owner} title={title} needs={needs} />
-);
 
 export const adminPages: AdminPage[] = [
   {
@@ -58,7 +58,7 @@ export const adminPages: AdminPage[] = [
     id: 'ADM-03', path: 'users', label: 'Người dùng', group: 'Tài khoản', icon: Users,
     access: { module: 'USERS', action: 'READ' }, owner: 'TV1',
     element: <UsersPage />,
-    extraRoutes: [{ path: 'users/:userId', element: <UserDetailPage /> }], // ADM-04
+    extraRoutes: [{ path: 'users/:userId', element: <OpenModalRoute page="/users" kind="user" param="userId" /> }], // ADM-04
   },
   {
     id: 'ADM-05', path: 'admins', label: 'Quản trị viên', group: 'Tài khoản', icon: ShieldCheck,
@@ -68,17 +68,24 @@ export const adminPages: AdminPage[] = [
   {
     id: 'ADM-06', path: 'places', label: 'Địa điểm', group: 'Địa điểm', icon: MapPin,
     access: { module: 'PLACES', action: 'READ' }, owner: 'TV2',
-    element: pending('ADM-06', 'TV2', 'Danh sách địa điểm'),
+    element: <PlacesPage />,
+    extraRoutes: [
+      { path: 'places/import', element: <OpenModalRoute page="/places" kind="place-import" /> }, // ADM-08
+      { path: 'places/new', element: <OpenModalRoute page="/places" kind="place-new" /> }, // ADM-09 (create)
+      { path: 'places/:placeId/edit', element: <OpenModalRoute page="/places" kind="place-edit" param="placeId" /> }, // ADM-09 (edit)
+      { path: 'places/:placeId', element: <OpenModalRoute page="/places" kind="place" param="placeId" /> }, // ADM-10
+    ],
   },
   {
     id: 'ADM-13', path: 'place-suggestions', label: 'Đề xuất địa điểm', group: 'Địa điểm', icon: Lightbulb,
     access: { module: 'SUGGESTIONS', action: 'READ' }, owner: 'TV2',
-    element: pending('ADM-13', 'TV2', 'Danh sách đề xuất'),
+    element: <SuggestionsPage />,
+    extraRoutes: [{ path: 'place-suggestions/:suggestionId', element: <OpenModalRoute page="/place-suggestions" kind="suggestion" param="suggestionId" /> }], // ADM-14
   },
   {
     id: 'ADM-15', path: 'reviews', label: 'Đánh giá', group: 'Địa điểm', icon: Star,
     access: { module: 'REVIEWS', action: 'READ' }, owner: 'TV2',
-    element: pending('ADM-15', 'TV2', 'Quản lý đánh giá'),
+    element: <ReviewsPage />,
   },
   {
     id: 'ADM-16', path: 'posts', label: 'Bài viết', group: 'Cộng đồng', icon: FileText,

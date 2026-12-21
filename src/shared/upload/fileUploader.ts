@@ -1,5 +1,6 @@
 import { errorCodes, isErrorWithCode, pick, types } from '@react-native-documents/picker';
 import type { SessionManager } from '../auth/sessionManager';
+import { resolveApiUrl } from '../config';
 import type { FileUploader, PickedFile } from './types';
 
 export type UploadPurpose = 'POST_IMAGE' | 'DOCUMENT' | 'EVIDENCE';
@@ -84,7 +85,7 @@ function putFile(
     const xhr = new XMLHttpRequest();
     const abort = () => xhr.abort();
     const cleanup = () => signal.removeEventListener('abort', abort);
-    xhr.open('PUT', init.uploadUrl);
+    xhr.open('PUT', resolveApiUrl(init.uploadUrl));
     for (const [name, value] of Object.entries(init.uploadHeaders)) {
       xhr.setRequestHeader(name, value);
     }
