@@ -248,7 +248,7 @@ export function HomeScreen() {
             'Lọc các địa điểm gần vị trí hiện tại nhất',
             homeQuery.data.nearby,
             () => {
-              patchFilters({ nearMe: true, sort: 'DISTANCE' });
+              void refreshCurrentLocation({ silent: false, activateNearMe: true });
               navigation.navigate('Explore');
             },
           )}
