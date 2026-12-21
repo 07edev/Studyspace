@@ -6,6 +6,7 @@ import { AccountStatus } from '../../common/enums';
 import { pageParams, toPage } from '../../common/utils/page';
 import { User } from '../identity/schemas/user.schema';
 import { OutboxService, type OutboxHandler } from '../outbox/outbox.service';
+import { RealtimeService } from '../realtime/realtime.service';
 import { notificationsOf } from '../users/settings';
 import {
   Notification,
@@ -22,6 +23,7 @@ export class NotificationsService implements OnModuleInit {
     @InjectModel(Notification.name) private readonly notifications: Model<Notification>,
     @InjectModel(User.name) private readonly users: Model<User>,
     private readonly outbox: OutboxService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   onModuleInit() {
@@ -201,6 +203,7 @@ export class NotificationsService implements OnModuleInit {
       },
       { upsert: true },
     );
+    this.realtime.publish(['notifications'], [recipientIdValue]);
   }
 
   private present(notification: {

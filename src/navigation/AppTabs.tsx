@@ -13,6 +13,7 @@ import { ExploreScreen } from '../features/explore/ExploreScreen';
 import { HomeScreen } from '../features/home/HomeScreen';
 import { CommunityScreen, DocumentsScreen } from '../features/community/CommunityFeature';
 import { ProfileScreen } from '../features/profile/ProfileScreen';
+import { useQueryClient } from '../shared/query';
 import { colors } from '../shared/theme/tokens';
 import type { AppTabParamList } from './types';
 
@@ -65,8 +66,15 @@ const tabs = [
 ] as const;
 
 export function AppTabs() {
+  const queryClient = useQueryClient();
+  // Tabs stay mounted, so going back to one would otherwise keep showing what it loaded first.
+  // Only data older than staleTime is fetched again.
+  const refreshStale = () => {
+    queryClient.refetchQueries({ type: 'active', stale: true }, { cancelRefetch: false });
+  };
   return (
     <Tab.Navigator
+      screenListeners={{ focus: refreshStale }}
       backBehavior="history"
       screenOptions={{
         headerShown: false,

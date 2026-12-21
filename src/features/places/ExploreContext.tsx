@@ -14,6 +14,7 @@ import type { GeoPoint, PlaceCategory, QuietLevel, StudySuitability } from '../.
 import {
   getCurrentDevicePosition,
   hasNativeLocationSupport,
+  requestAppPermissions,
 } from '../../shared/native/deviceCapabilities';
 import { useToast } from '../../shared/ui';
 import type { PlaceSort } from './placeLabels';
@@ -122,7 +123,7 @@ export function ExploreProvider({ children }: PropsWithChildren) {
         setLocationError(undefined);
       }
       try {
-        const pos = await getCurrentDevicePosition();
+        const pos = await getCurrentDevicePosition({ prompt: !opts.silent });
         const coords: GeoPoint = { lat: pos.lat, lng: pos.lng };
         const prev = locationRef.current;
         const lastRev = lastReverseRef.current;
@@ -201,12 +202,18 @@ export function ExploreProvider({ children }: PropsWithChildren) {
     [api, toast],
   );
 
+  // Permissions are asked once, when the app opens; the silent refreshes below never prompt.
   // Realtime GPS tracking on real devices: fetch immediately, refresh on app foreground & every 30s unless manually overridden.
   useEffect(() => {
     if (!hasNativeLocationSupport()) {
       return;
     }
-    void refreshCurrentLocation({ silent: true });
+    let active = true;
+    void requestAppPermissions().then(() => {
+      if (active && locationRef.current.source !== 'manual') {
+        void refreshCurrentLocation({ silent: true });
+      }
+    });
 
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active' && locationRef.current.source !== 'manual') {
@@ -221,6 +228,7 @@ export function ExploreProvider({ children }: PropsWithChildren) {
     }, REALTIME_LOCATION_POLL_MS);
 
     return () => {
+      active = false;
       sub.remove();
       clearInterval(interval);
     };

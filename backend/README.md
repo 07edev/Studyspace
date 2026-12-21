@@ -124,6 +124,13 @@ onModuleInit() {
   Chưa đăng ký thì trường/chuỗi đó **vắng mặt** trong phản hồi (Web hiện "—", không phải 0). Giá trị sai (âm, không nguyên, trường lạ) bị bỏ; nguồn ném lỗi bị bỏ qua và nêu trong `failedSources`.
   `window = { from, to }` là khoảng nửa mở `[from, to)` theo `Date`. Sau thao tác kiểm duyệt phía Web, gọi `queryClient.invalidateQueries({ queryKey: queryKeys.stats.all })` để dashboard làm mới.
 
+## Realtime
+
+- `WS /api/v1/realtime` (`src/modules/realtime`): sau mỗi lần ghi thành công, server gửi `{type:'changed', topics:[...]}` cho App và Web Admin đang mở. Chỉ có **tên loại dữ liệu**, không có nội dung; client tải lại qua API thường nên mọi kiểm tra quyền giữ nguyên.
+- Ai nhận gì: `places`, `reviews`, `posts`, `comments`, `documents` tới mọi người (cả khách). Topic còn lại chỉ tới quản trị viên và người liên quan. Client đăng nhập bằng tin nhắn `{type:'auth', token}` sau khi mở kết nối (token không nằm trong URL).
+- **TV2/TV3 thêm route ghi mới:** thêm một dòng vào `RULES` trong `realtime.topics.ts`; không cần sửa service. Thay đổi không đến từ request (job, outbox) thì inject `RealtimeService` và gọi `publish(topics, userIds)` sau khi đã commit. Topic mới phải thêm cả ở `src/shared/contracts/realtime.ts` và bảng `QUERY_ROOTS` của App/Web.
+- Giới hạn: danh sách kết nối nằm trong bộ nhớ của một tiến trình; chạy nhiều instance cần bus chung (ví dụ Redis). Script chạy riêng (`seed:*`, `import:places`) không phát sự kiện. Proxy phía trước phải cho phép nâng cấp WebSocket.
+
 ## Users (I02)
 
 - `GET /users/me`, `PATCH /users/me/profile` (chỉ gửi trường đổi; `null` hoặc chuỗi rỗng xóa trường tùy chọn; `displayName` không xóa được),
