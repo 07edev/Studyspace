@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, type PropsWithChildren } from 'react';
+import React, { useEffect, useMemo, useRef, type PropsWithChildren } from 'react';
 import { AppState } from 'react-native';
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '../api/client';
-import { useSessionManager } from '../auth/AuthProvider';
+import { useSession, useSessionManager } from '../auth/AuthProvider';
 
 // Do not retry answers the server already gave (4xx): retrying a 404/422/403 cannot fix it.
 // Network failures and 5xx get up to two quiet retries.
@@ -52,6 +52,17 @@ export function QueryProvider({
       }
     });
   }, [session, queryClient]);
+  // What a guest loaded has no personal parts (e.g. which places are favourites), so load it again
+  // after signing in. In an effect, not in the listener above: screens must first have re-rendered as
+  // signed in, or they would repeat the guest request.
+  const { status } = useSession();
+  const previousStatus = useRef(status);
+  useEffect(() => {
+    if (previousStatus.current === 'guest' && status === 'authenticated') {
+      queryClient.invalidateQueries();
+    }
+    previousStatus.current = status;
+  }, [status, queryClient]);
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => focusManager.setFocused(state === 'active'));
     return () => {
