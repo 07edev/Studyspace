@@ -51,6 +51,7 @@ export type AppConfig = {
   otpCooldownSeconds: number;
   googleClientIds: string[];
   brevo?: BrevoConfig;
+  files?: FileStorageConfig;
   disableRateLimit: boolean;
   corsOrigins: string[];
   placeProviders?: PlaceProvidersConfig;
@@ -156,6 +157,7 @@ export function loadConfig(
     otpCooldownSeconds: int(env.OTP_COOLDOWN_SECONDS, 60),
     googleClientIds: list(env.GOOGLE_CLIENT_IDS),
     brevo,
+    files,
     // Only honoured outside production so it cannot be left on by mistake.
     disableRateLimit: env.RATE_LIMIT_DISABLED === 'true' && nodeEnv !== 'production',
     corsOrigins: list(env.CORS_ORIGINS),

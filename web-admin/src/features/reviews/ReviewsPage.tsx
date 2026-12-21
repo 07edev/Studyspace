@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import type { ContentModerate, Review } from '@contracts/places';
+import { useModals } from '../../app/modalStack';
 import { PermissionGate } from '../../auth/guards';
 import { api } from '../../lib/api';
 import { formatDateTime, useDebounced } from '../../lib/format';
@@ -12,6 +12,7 @@ import {
   Card,
   DataTable,
   ErrorState,
+  LinkButton,
   LoadingState,
   Modal,
   ModalCancel,
@@ -43,6 +44,7 @@ export function ReviewsPage() {
   const [rating, setRating] = useState('');
   const [status, setStatus] = useState('');
   const [modal, setModal] = useState<ActiveModal>();
+  const { open } = useModals();
 
   const q = useDebounced(search.trim());
   const trimmedPlaceId = placeId.trim();
@@ -60,9 +62,9 @@ export function ReviewsPage() {
       key: 'place',
       header: 'Địa điểm',
       render: r => (
-        <Link to={`/places/${r.placeId}`}>
-          <strong>{r.placeName ?? `Địa điểm #${r.placeId.slice(-6)}`}</strong>
-        </Link>
+        <LinkButton onClick={() => open('place', r.placeId)}>
+          {r.placeName ?? `Địa điểm #${r.placeId.slice(-6)}`}
+        </LinkButton>
       ),
     },
     { key: 'author', header: 'Người đánh giá', render: r => r.author.displayName },
@@ -162,6 +164,7 @@ export function ReviewsPage() {
         page={list.page}
         onPageChange={list.setPage}
         caption="Danh sách đánh giá địa điểm"
+        onRowClick={r => setModal({ kind: 'detail', reviewId: r.id })}
         emptyTitle={filtered ? 'Không có đánh giá phù hợp' : 'Chưa có đánh giá nào'}
         emptyDescription={filtered ? 'Thử thay đổi bộ lọc tìm kiếm.' : undefined}
       />
@@ -183,11 +186,29 @@ export function ReviewsPage() {
   );
 }
 
-function ReviewDetailModal({ reviewId, onClose }: { reviewId: string; onClose: () => void }) {
+// Also opened from the place modal, where a link back to the same place makes no sense.
+export function ReviewDetailModal({
+  reviewId, onClose, linkPlace = true,
+}: { reviewId: string; onClose: () => void; linkPlace?: boolean }) {
+  const { open } = useModals();
+  const [action, setAction] = useState<'HIDE' | 'RESTORE'>();
   const query = useApiQuery<Review>(['reviews', 'detail', reviewId], `/admin/reviews/${reviewId}`);
   const r = query.data;
   return (
-    <Modal title="Chi tiết đánh giá" size="L" onClose={onClose}>
+    <Modal
+      title="Chi tiết đánh giá"
+      size="L"
+      onClose={onClose}
+      footer={
+        <>
+          <ModalCancel>Đóng</ModalCancel>
+          <PermissionGate access={{ module: 'REVIEWS', action: 'MODERATE' }}>
+            {r?.status === 'PUBLISHED' && <Button variant="danger" onClick={() => setAction('HIDE')}>Ẩn đánh giá</Button>}
+            {r?.status === 'HIDDEN' && <Button onClick={() => setAction('RESTORE')}>Khôi phục</Button>}
+          </PermissionGate>
+        </>
+      }
+    >
       {query.isPending && <LoadingState />}
       {query.error && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
       {r && (
@@ -195,9 +216,9 @@ function ReviewDetailModal({ reviewId, onClose }: { reviewId: string; onClose: (
           <dl className="facts">
             <dt>Địa điểm</dt>
             <dd>
-              <Link to={`/places/${r.placeId}`} onClick={onClose}>
-                {r.placeName ?? r.placeId}
-              </Link>
+              {linkPlace
+                ? <LinkButton onClick={() => open('place', r.placeId)}>{r.placeName ?? r.placeId}</LinkButton>
+                : r.placeName ?? r.placeId}
             </dd>
             <dt>Người đánh giá</dt>
             <dd>{r.author.displayName}</dd>
@@ -222,9 +243,7 @@ function ReviewDetailModal({ reviewId, onClose }: { reviewId: string; onClose: (
               </>
             )}
           </dl>
-          <div className="modal-actions">
-            <Button onClick={onClose}>Đóng</Button>
-          </div>
+          {action && <ReviewModerateModal review={r} action={action} onClose={() => setAction(undefined)} />}
         </>
       )}
     </Modal>

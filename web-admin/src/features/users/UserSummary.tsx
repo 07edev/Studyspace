@@ -11,7 +11,7 @@ const COUNTS: { key: 'postCount' | 'documentCount' | 'reviewCount' | 'suggestion
   { key: 'suggestionCount', label: 'Đề xuất' },
 ];
 
-// Shared by the quick view (A06) and the detail page (ADM-04).
+// Top part of the user modal (A06 / ADM-04).
 export function UserSummary({ detail }: { detail: UserAdminDetail }) {
   const { user } = detail;
   return (

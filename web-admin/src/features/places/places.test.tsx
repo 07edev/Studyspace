@@ -131,7 +131,7 @@ const baseTaxonomyMocks = () => ({
 });
 
 describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
-  it('lists places, hides create/update controls for read-only admin, and opens A16 quick view', async () => {
+  it('lists places, hides create/update controls for read-only admin, and opens the place modal (A16)', async () => {
     const readOnlyAdmin = makeAdmin({
       admin: { status: 'ACTIVE', permissions: [{ module: 'PLACES', actions: ['READ'] }] },
     });
@@ -148,9 +148,11 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     expect(screen.queryByRole('button', { name: /Ẩn The Study Hub Q1/i })).not.toBeInTheDocument();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Xem nhanh The Study Hub Q1' }));
-    const dialog = await screen.findByRole('dialog');
+    await user.click(screen.getByRole('button', { name: 'Xem The Study Hub Q1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'The Study Hub Q1' });
     expect(within(dialog).getByText(/4\.5 ★/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Chỉnh sửa' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('tab', { name: 'Đánh giá' })).not.toBeInTheDocument(); // no REVIEWS.READ
   });
 
   it('changes place status via A13 modal and invalidates stats', async () => {
@@ -196,6 +198,7 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     mockApi({
       ...signedIn(superAdmin()),
       ...baseTaxonomyMocks(),
+      'GET /admin/places': () => ok(page([])),
       'GET /admin/place-candidates/search': url => {
         searchUrls.push(url.toString());
         return ok(page([candidate]));
@@ -218,7 +221,8 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     expect(searchUrls[0]).not.toContain('providers=');
 
     // Filter live by category + province + ward WITHOUT any submit button
-    await user.selectOptions(screen.getByLabelText(/^Danh mục$/i), 'LIBRARY');
+    const importDialog = screen.getByRole('dialog', { name: 'Nhập địa điểm từ nguồn ngoài' }); // the list behind has the same filter
+    await user.selectOptions(within(importDialog).getByLabelText(/^Danh mục$/i), 'LIBRARY');
     const provinceSelect = await screen.findByLabelText(/^Tỉnh \/ Thành phố$/i);
     await waitFor(() => expect(within(provinceSelect).getByText('Thành phố Hà Nội')).toBeInTheDocument());
     await user.selectOptions(provinceSelect, '01');
@@ -236,11 +240,11 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     });
     await user.click(screen.getByRole('button', { name: 'Dùng dữ liệu này' }));
 
-    // Now on ADM-09 prefilled with candidate data
+    // The form opens on top of the results, prefilled with candidate data
     expect(await screen.findByDisplayValue('Thư viện Trung Tâm')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Xem trước & lưu' }));
 
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: 'Xem trước & tạo địa điểm' });
     await user.click(within(dialog).getByRole('button', { name: 'Xác nhận tạo địa điểm' }));
 
     await waitFor(() => expect(postPayloads).toHaveLength(1));
@@ -250,6 +254,9 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
       importCandidateToken: 'tok-abc-123',
       category: 'LIBRARY',
     });
+    // Import and form are gone; only the new place is open, still over the list.
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    expect(await screen.findByRole('dialog', { name: 'Thư viện Trung Tâm' })).toBeInTheDocument();
   });
 
   it('supports ADM-10 field lock (A25) and history diff modal (A26)', async () => {
@@ -257,6 +264,7 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     const fieldDecisions: unknown[] = [];
     mockApi({
       ...signedIn(superAdmin()),
+      'GET /admin/places': () => ok(page([])),
       [`GET /admin/places/${place.id}`]: () => ok(place),
       'GET /admin/reviews': () => ok(page([])),
       [`PATCH /admin/places/${place.id}/fields/state`]: (_url, init) => {
@@ -284,8 +292,9 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     expect(await screen.findByRole('heading', { name: 'The Study Hub Q1' })).toBeInTheDocument();
 
     const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: 'Xác minh & khóa trường' }));
     await user.click(screen.getByRole('button', { name: 'Khóa name' }));
-    const lockDialog = await screen.findByRole('dialog');
+    const lockDialog = await screen.findByRole('dialog', { name: /^Khóa trường/ });
     await user.type(within(lockDialog).getByLabelText('Lý do'), 'Chốt tên chính thức');
     await user.click(within(lockDialog).getByRole('button', { name: 'Khóa trường' }));
 
@@ -293,22 +302,25 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     expect(fieldDecisions[0]).toEqual({ path: 'name', action: 'LOCK', reason: 'Chốt tên chính thức' });
 
     await user.click(screen.getByRole('button', { name: 'Lịch sử thay đổi' }));
-    const histDialog = await screen.findByRole('dialog');
+    const histDialog = await screen.findByRole('dialog', { name: 'Lịch sử thay đổi địa điểm' });
     expect(await within(histDialog).findByText('Old Name')).toBeInTheDocument();
   });
 
-  it('blocks /places/new when admin lacks PLACES:CREATE and maps 422 errors on submit', async () => {
+  it('blocks /places/new when admin lacks PLACES:CREATE', async () => {
     const readOnlyAdmin = makeAdmin({
       admin: { status: 'ACTIVE', permissions: [{ module: 'PLACES', actions: ['READ'] }] },
     });
-    mockApi({ ...signedIn(readOnlyAdmin) });
+    mockApi({ ...signedIn(readOnlyAdmin), 'GET /admin/places': () => ok(page([])) });
 
     renderApp('/places/new');
-    expect(await screen.findByText('Bạn không có quyền truy cập trang này')).toBeInTheDocument();
+    expect(await screen.findByText('Bạn không có quyền truy cập mục này')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Tên địa điểm/i)).not.toBeInTheDocument();
+  });
 
-    resetApi();
+  it('maps 422 errors onto the form', async () => {
     mockApi({
       ...signedIn(superAdmin()),
+      'GET /admin/places': () => ok(page([])),
       ...baseTaxonomyMocks(),
       'POST /admin/places': () =>
         fail(422, 'VALIDATION_ERROR', 'Dữ liệu chưa hợp lệ.', {
@@ -321,7 +333,7 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     await user.type(await screen.findByLabelText(/Tên địa điểm/i), 'Quán A');
     await user.type(screen.getByLabelText(/Số nhà, tên đường/i), '12 Nguyễn Huệ');
     await user.click(screen.getByRole('button', { name: 'Xem trước & lưu' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: 'Xem trước & tạo địa điểm' });
     await user.click(within(dialog).getByRole('button', { name: 'Xác nhận tạo địa điểm' }));
 
     // Close preview or read field error mapped onto form
@@ -333,6 +345,7 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     mockApi({
       ...signedIn(superAdmin()),
       ...baseTaxonomyMocks(),
+      'GET /admin/places': () => ok(page([])),
     });
 
     renderApp('/places/new');
@@ -371,6 +384,8 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     mockApi({
       ...signedIn(superAdmin()),
       ...baseTaxonomyMocks(),
+      'GET /admin/places': () => ok(page([])),
+      'GET /admin/places/p-new-1': () => ok(makePlace({ id: 'p-new-1' })),
       'GET /admin/place-candidates/search': () => ok(page([candidate])),
       'POST /admin/place-candidates/batch-import': (_url, init) => {
         batchPayloads.push(body(init));
@@ -394,11 +409,16 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     // Select all on page -> open batch preview -> confirm batch import
     await user.click(screen.getByLabelText('Chọn tất cả ứng viên trên trang'));
     await user.click(screen.getByRole('button', { name: /Xem trước & nhập hàng loạt \(1\)/i }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: /Xem trước & nhập hàng loạt/ });
     await user.click(within(dialog).getByRole('button', { name: /Xác nhận nhập \(1\)/i }));
 
     await waitFor(() => expect(batchPayloads).toHaveLength(1));
     expect(await within(dialog).findByText(/Tạo mới: 1/)).toBeInTheDocument();
+    // The result links to the new place, opened on top of the report instead of leaving it
+    await user.click(within(dialog).getByRole('button', { name: candidate.name }));
+    expect(await screen.findByRole('dialog', { name: 'The Study Hub Q1' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'The Study Hub Q1' })).not.toBeInTheDocument());
     await user.click(within(dialog).getAllByRole('button', { name: 'Đóng' })[0]);
     expect(screen.queryByRole('tab', { name: 'Nhập hàng loạt dữ liệu mở' })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Thống kê nguồn & khu vực' })).not.toBeInTheDocument();
@@ -419,6 +439,7 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     mockApi({
       ...signedIn(superAdmin()),
       ...baseTaxonomyMocks(),
+      'GET /admin/places': () => ok(page([])),
       'POST /admin/places/images': (_url, init) => {
         uploadReceivedFormData = init?.body instanceof FormData;
         return ok(
@@ -454,7 +475,7 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
     expect(screen.getByRole('img', { name: 'space.png' })).toHaveAttribute('src', uploadedUrl);
 
     await user.click(screen.getByRole('button', { name: 'Xem trước & lưu' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: 'Xem trước & tạo địa điểm' });
     await user.click(within(dialog).getByRole('button', { name: 'Xác nhận tạo địa điểm' }));
 
     await waitFor(() => expect(postBodies).toHaveLength(1));
@@ -463,5 +484,11 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
       imageFileIds: [uploadedFileId],
       coverFileId: uploadedFileId,
     });
+
+    // The new place opens; its photo enlarges in a modal rather than a new browser tab
+    const detail = await screen.findByRole('dialog', { name: 'Quán Học Có Ảnh' });
+    await user.click(within(detail).getByRole('tab', { name: 'Hình ảnh (1)' }));
+    await user.click(within(detail).getByRole('button', { name: /ảnh 1/ }));
+    expect(within(await screen.findByRole('dialog', { name: 'Ảnh 1/1' })).getByRole('img')).toHaveAttribute('src', uploadedUrl);
   });
 });

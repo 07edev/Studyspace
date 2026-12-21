@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fail, makeAdmin, mockApi, ok, renderApp, resetApi, signedIn, superAdmin } from '../../test/helpers';
+import { fail, makeAdmin, mockApi, ok, page, renderApp, resetApi, signedIn, superAdmin } from '../../test/helpers';
 
 beforeEach(resetApi);
 afterEach(() => {
@@ -26,7 +26,7 @@ describe('ADM-02 dashboard', () => {
     expect(screen.queryByText('0')).not.toBeInTheDocument(); // never a made-up zero
   });
 
-  it('shows connected numbers, links the pending queue only to pages the admin may open, and ranks categories', async () => {
+  it('shows connected numbers, offers the pending queue only to admins who may open it, and ranks categories', async () => {
     mockApi({
       ...signedIn(statsAdmin),
       'GET /admin/dashboard': () => ok(dash({ totalPlaces: 12, pendingSuggestions: 3, openReports: 0, placesByCategory: { cafe: 7, library: 5 } })),
@@ -35,19 +35,28 @@ describe('ADM-02 dashboard', () => {
     await screen.findByText('Đề xuất địa điểm chờ duyệt');
     const pending = screen.getByText('Đề xuất địa điểm chờ duyệt').closest('.kpi') as HTMLElement;
     expect(within(pending).getByText('3')).toBeInTheDocument();
-    expect(within(pending).queryByRole('link')).not.toBeInTheDocument(); // no SUGGESTIONS.READ
+    expect(within(pending).queryByRole('button')).not.toBeInTheDocument(); // no SUGGESTIONS.READ
     const reports = screen.getByText('Báo cáo đang mở').closest('.kpi') as HTMLElement;
     expect(within(reports).getByText('0')).toBeInTheDocument(); // a real zero, provided by the source
     const list = screen.getByRole('list', { name: 'Số địa điểm theo danh mục' });
     expect(within(list).getAllByRole('listitem').map(li => li.textContent)).toEqual(['cafe7', 'library5']);
   });
 
-  it('links to the queue for an admin who may open it', async () => {
-    mockApi({ ...signedIn(superAdmin()), 'GET /admin/dashboard': () => ok(dash({ pendingSuggestions: 3 })) });
+  it('opens the queue in a modal, already filtered, without leaving the dashboard', async () => {
+    const asked: string[] = [];
+    mockApi({
+      ...signedIn(superAdmin()),
+      'GET /admin/dashboard': () => ok(dash({ pendingSuggestions: 3 })),
+      'GET /admin/place-suggestions': url => (asked.push(url.searchParams.get('status') ?? ''), ok(page([]))),
+    });
     renderApp('/dashboard');
     await screen.findByText('Đề xuất địa điểm chờ duyệt');
     const pending = screen.getByText('Đề xuất địa điểm chờ duyệt').closest('.kpi') as HTMLElement;
-    expect(within(pending).getByRole('link', { name: 'Xem danh sách' })).toHaveAttribute('href', '/place-suggestions');
+    await userEvent.click(within(pending).getByRole('button', { name: /Xử lý/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Đề xuất chờ duyệt' });
+    expect(await within(dialog).findByText('Không có đề xuất phù hợp')).toBeInTheDocument();
+    expect(asked).toEqual(['PENDING']);
+    expect(screen.getByRole('heading', { level: 1, name: 'Tổng quan' })).toBeInTheDocument();
   });
 
   it('names a source that could not answer', async () => {

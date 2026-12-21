@@ -114,9 +114,14 @@ export function Checkbox({
   );
 }
 
-type Tone = 'info' | 'success' | 'warning' | 'danger' | 'neutral';
+type Tone = 'info' | 'accent' | 'success' | 'warning' | 'danger' | 'neutral';
 export function Badge({ tone = 'info', children }: PropsWithChildren<{ tone?: Tone }>) {
   return <span className={`badge ${tone === 'info' ? '' : `badge-${tone}`}`}>{children}</span>;
+}
+
+/** Looks like a link, but opens something on the same screen (usually a modal). */
+export function LinkButton({ className = '', ...rest }: ComponentProps<'button'>) {
+  return <button type="button" className={`link-btn ${className}`} {...rest} />;
 }
 
 export function Card({ children, className = '' }: PropsWithChildren<{ className?: string }>) {

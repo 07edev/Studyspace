@@ -11,6 +11,8 @@ import {
   SelectField, TextArea, useSubmit, useToast, type Column,
 } from '../../ui';
 
+// `embedded`: shown inside a modal (dashboard queue), which already has the title.
+type ListProps = { embedded?: boolean; initialStatus?: string };
 type ContentKind = 'posts' | 'comments' | 'documents';
 type ContentRow = AdminPost | AdminComment | AdminDocument;
 type ReportDecision = 'TAKE_DOWN' | 'NO_VIOLATION';
@@ -56,9 +58,9 @@ const listConfig: Record<ContentKind, { title: string; path: string; permission:
   documents: { title: 'Quản lý tài liệu', path: '/admin/documents', permission: 'DOCUMENTS' },
 };
 
-function ModerationPage({ kind }: { kind: ContentKind }) {
+function ModerationPage({ kind, embedded, initialStatus = '' }: { kind: ContentKind } & ListProps) {
   const config = listConfig[kind];
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(initialStatus);
   const [selected, setSelected] = useState<ContentRow>();
   const filters = { status };
   const keys = { posts: queryKeys.posts, comments: queryKeys.comments, documents: queryKeys.documents }[kind];
@@ -89,7 +91,7 @@ function ModerationPage({ kind }: { kind: ContentKind }) {
 
   return (
     <div className="page">
-      <PageHeader title={config.title} description="Tra cứu nội dung và xem lịch sử trạng thái kiểm duyệt." />
+      {!embedded && <PageHeader title={config.title} description="Tra cứu nội dung và xem lịch sử trạng thái kiểm duyệt." />}
       <Card>
         <div className="toolbar" role="search">
           <SelectField
@@ -108,6 +110,7 @@ function ModerationPage({ kind }: { kind: ContentKind }) {
         page={list.page}
         onPageChange={list.setPage}
         caption={config.title}
+        onRowClick={setSelected}
         emptyTitle="Chưa có nội dung"
       />
       {selected && (
@@ -125,8 +128,8 @@ export function CommentsAdminPage() {
   return <ModerationPage kind="comments" />;
 }
 
-export function DocumentsAdminPage() {
-  return <ModerationPage kind="documents" />;
+export function DocumentsAdminPage(props: ListProps) {
+  return <ModerationPage kind="documents" {...props} />;
 }
 
 function ContentModerationModal({
@@ -205,8 +208,8 @@ function ContentModerationModal({
   );
 }
 
-export function ReportsAdminPage() {
-  const [status, setStatus] = useState('');
+export function ReportsAdminPage({ embedded, initialStatus = '' }: ListProps) {
+  const [status, setStatus] = useState(initialStatus);
   const [selectedId, setSelectedId] = useState<string>();
   const filters = { status };
   const list = usePagedQuery<AdminReport>(queryKeys.reports.list(filters), '/admin/reports', filters);
@@ -219,7 +222,7 @@ export function ReportsAdminPage() {
   ];
   return (
     <div className="page">
-      <PageHeader title="Báo cáo nội dung" description="Phân công, xem bằng chứng và ra quyết định kiểm duyệt." />
+      {!embedded && <PageHeader title="Báo cáo nội dung" description="Phân công, xem bằng chứng và ra quyết định kiểm duyệt." />}
       <Card>
         <div className="toolbar" role="search">
           <SelectField
@@ -231,7 +234,7 @@ export function ReportsAdminPage() {
           />
         </div>
       </Card>
-      <DataTable query={list} columns={columns} rowKey={report => report.id} page={list.page} onPageChange={list.setPage} caption="Báo cáo nội dung" emptyTitle="Chưa có báo cáo" />
+      <DataTable query={list} columns={columns} rowKey={report => report.id} page={list.page} onPageChange={list.setPage} caption="Báo cáo nội dung" onRowClick={report => setSelectedId(report.id)} emptyTitle="Chưa có báo cáo" />
       {selectedId && <ReportDetailModal reportId={selectedId} onClose={() => setSelectedId(undefined)} />}
     </div>
   );

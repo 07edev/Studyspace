@@ -6,16 +6,11 @@ import type { ReactNode } from 'react';
 import type { Access } from '../auth/permissions';
 import { AdminsPage } from '../features/admins/AdminsPage';
 import { AuditPage } from '../features/audit/AuditPage';
-import { PlaceDetailPage } from '../features/places/PlaceDetailPage';
-import { PlaceFormPage } from '../features/places/PlaceFormPage';
-import { PlaceImportPage } from '../features/places/PlaceImportPage';
 import { PlacesPage } from '../features/places/PlacesPage';
 import { ReviewsPage } from '../features/reviews/ReviewsPage';
 import { ActivityPage } from '../features/stats/ActivityPage';
 import { DashboardPage } from '../features/stats/DashboardPage';
-import { SuggestionDetailPage } from '../features/suggestions/SuggestionDetailPage';
 import { SuggestionsPage } from '../features/suggestions/SuggestionsPage';
-import { UserDetailPage } from '../features/users/UserDetailPage';
 import { UsersPage } from '../features/users/UsersPage';
 import {
   CommentsAdminPage,
@@ -23,13 +18,15 @@ import {
   PostsAdminPage,
   ReportsAdminPage,
 } from '../features/content/ContentPages';
+import { OpenModalRoute } from './modalStack';
 
 /**
  * The single list of Web Admin pages. Adding a page = adding one entry here; the menu, the route
  * and the permission check all come from it. Do not edit other people's entries.
  *
  * - `element`: the page (`pages/PendingPage` is there for a page that is planned but not built yet).
- * - `extraRoutes`: detail pages of the same module (e.g. `users/:userId`), same permission.
+ * - `extraRoutes`: other addresses of the same module, same permission. Details, create and edit are
+ *   modals (see `ModalHost.tsx`), so these only open the list with the right modal on top.
  */
 export type AdminPage = {
   id: string; // page id from the spec, e.g. ADM-03
@@ -59,7 +56,7 @@ export const adminPages: AdminPage[] = [
     id: 'ADM-03', path: 'users', label: 'Người dùng', group: 'Tài khoản', icon: Users,
     access: { module: 'USERS', action: 'READ' }, owner: 'TV1',
     element: <UsersPage />,
-    extraRoutes: [{ path: 'users/:userId', element: <UserDetailPage /> }], // ADM-04
+    extraRoutes: [{ path: 'users/:userId', element: <OpenModalRoute page="/users" kind="user" param="userId" /> }], // ADM-04
   },
   {
     id: 'ADM-05', path: 'admins', label: 'Quản trị viên', group: 'Tài khoản', icon: ShieldCheck,
@@ -71,17 +68,17 @@ export const adminPages: AdminPage[] = [
     access: { module: 'PLACES', action: 'READ' }, owner: 'TV2',
     element: <PlacesPage />,
     extraRoutes: [
-      { path: 'places/import', element: <PlaceImportPage /> }, // ADM-08
-      { path: 'places/new', element: <PlaceFormPage /> }, // ADM-09 (create)
-      { path: 'places/:placeId/edit', element: <PlaceFormPage /> }, // ADM-09 (edit)
-      { path: 'places/:placeId', element: <PlaceDetailPage /> }, // ADM-10
+      { path: 'places/import', element: <OpenModalRoute page="/places" kind="place-import" /> }, // ADM-08
+      { path: 'places/new', element: <OpenModalRoute page="/places" kind="place-new" /> }, // ADM-09 (create)
+      { path: 'places/:placeId/edit', element: <OpenModalRoute page="/places" kind="place-edit" param="placeId" /> }, // ADM-09 (edit)
+      { path: 'places/:placeId', element: <OpenModalRoute page="/places" kind="place" param="placeId" /> }, // ADM-10
     ],
   },
   {
     id: 'ADM-13', path: 'place-suggestions', label: 'Đề xuất địa điểm', group: 'Địa điểm', icon: Lightbulb,
     access: { module: 'SUGGESTIONS', action: 'READ' }, owner: 'TV2',
     element: <SuggestionsPage />,
-    extraRoutes: [{ path: 'place-suggestions/:suggestionId', element: <SuggestionDetailPage /> }], // ADM-14
+    extraRoutes: [{ path: 'place-suggestions/:suggestionId', element: <OpenModalRoute page="/place-suggestions" kind="suggestion" param="suggestionId" /> }], // ADM-14
   },
   {
     id: 'ADM-15', path: 'reviews', label: 'Đánh giá', group: 'Địa điểm', icon: Star,

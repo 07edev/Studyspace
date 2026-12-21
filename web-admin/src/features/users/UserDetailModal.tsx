@@ -1,13 +1,13 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
 import type { AdminUserView, UserAdminDetail } from '@contracts/admin';
 import type { Review, Suggestion } from '@contracts/places';
+import { useModals } from '../../app/modalStack';
 import { useAdmin } from '../../auth/AuthProvider';
 import { PermissionGate } from '../../auth/guards';
 import { ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { queryKeys, useApiQuery, usePagedQuery } from '../../lib/query';
-import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, PageHeader, Pagination } from '../../ui';
+import { Badge, Button, EmptyState, ErrorState, LinkButton, LoadingState, Modal, Pagination, Tabs } from '../../ui';
 import {
   REVIEW_STATUS_LABEL,
   REVIEW_STATUS_TONE,
@@ -28,63 +28,52 @@ const TABS: { id: Kind; label: string }[] = [
   { id: 'suggestions', label: 'Đề xuất' },
 ];
 
-// ADM-04 - Chi tiet nguoi dung
-export function UserDetailPage() {
-  const { userId = '' } = useParams();
+// ADM-04 - Chi tiet nguoi dung (gom ca A06 xem nhanh)
+export function UserDetailModal({ userId, onClose }: { userId: string; onClose: () => void }) {
   const viewer = useAdmin();
   const [tab, setTab] = useState<Kind>('posts');
   const [dialog, setDialog] = useState<'status' | 'history'>();
   const query = useApiQuery<UserAdminDetail>(queryKeys.users.detail(userId), `/admin/users/${userId}`);
+  const user = query.data?.user;
 
-  if (query.isPending) return <LoadingState />;
-  if (query.error || !query.data) {
+  if (!query.data || !user) {
     const missing = query.error instanceof ApiError && query.error.status === 404;
     return (
-      <div className="page">
-        <Link to="/users">← Danh sách người dùng</Link>
-        {missing
-          ? <EmptyState title="Không tìm thấy người dùng" description="Tài khoản này không tồn tại hoặc đã bị xóa." />
+      <Modal title="Thông tin người dùng" size="XL" onClose={onClose}>
+        {query.isPending ? <LoadingState />
+          : missing ? <EmptyState title="Không tìm thấy người dùng" description="Tài khoản này không tồn tại hoặc đã bị xóa." />
           : <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
-      </div>
+      </Modal>
     );
   }
-  const detail = query.data;
-  const user = detail.user;
   return (
-    <div className="page">
-      <Link to="/users">← Danh sách người dùng</Link>
-      <PageHeader
-        title={user.profile.displayName ?? user.email}
-        description={user.email}
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => setDialog('history')}>Lịch sử xử lý</Button>
-            <PermissionGate access={{ module: 'USERS', action: 'UPDATE' }}>
-              {canChangeStatus(viewer, user) && (
-                <Button variant={user.status === 'SUSPENDED' ? 'primary' : 'danger'} onClick={() => setDialog('status')}>
-                  {user.status === 'SUSPENDED' ? 'Mở khóa' : 'Khóa tài khoản'}
-                </Button>
-              )}
-            </PermissionGate>
-          </>
-        }
-      />
-      <Card><UserSummary detail={detail} /></Card>
-
-      <Card>
-        <div className="tabs" role="tablist" aria-label="Nội dung của người dùng">
-          {TABS.map(t => (
-            <button key={t.id} type="button" role="tab" className="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
-              {t.label}
-            </button>
-          ))}
-        </div>
+    <Modal
+      title={user.profile.displayName ?? user.email}
+      description={user.email}
+      size="XL"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={() => setDialog('history')}>Lịch sử xử lý</Button>
+          <PermissionGate access={{ module: 'USERS', action: 'UPDATE' }}>
+            {canChangeStatus(viewer, user) && (
+              <Button variant={user.status === 'SUSPENDED' ? 'primary' : 'danger'} onClick={() => setDialog('status')}>
+                {user.status === 'SUSPENDED' ? 'Mở khóa' : 'Khóa tài khoản'}
+              </Button>
+            )}
+          </PermissionGate>
+        </>
+      }
+    >
+      <UserSummary detail={query.data} />
+      <div>
+        <Tabs label="Loại nội dung của người dùng" tabs={TABS} value={tab} onChange={setTab} />
         <ContentTab key={tab} userId={userId} kind={tab} />
-      </Card>
+      </div>
 
       {dialog === 'status' && <UserStatusDialog user={user as AdminUserView} onClose={() => setDialog(undefined)} />}
       {dialog === 'history' && <ViolationsModal userId={userId} onClose={() => setDialog(undefined)} />}
-    </div>
+    </Modal>
   );
 }
 
@@ -92,6 +81,7 @@ export function UserDetailPage() {
 // tables for reviews & suggestions (while keeping generic fallback if minimal items are returned).
 type ContentItem = { id?: string; title?: string; name?: string } & Partial<Review> & Partial<Suggestion>;
 function ContentTab({ userId, kind }: { userId: string; kind: Kind }) {
+  const { open } = useModals();
   const query = usePagedQuery<ContentItem>(['users', kind, userId], `/admin/users/${userId}/${kind}`, {}, 10);
   if (query.isPending) return <LoadingState />;
   if (query.error && !query.data) {
@@ -121,7 +111,7 @@ function ContentTab({ userId, kind }: { userId: string; kind: Kind }) {
                 <tr key={item.id ?? idx}>
                   <td>
                     {item.placeId ? (
-                      <Link to={`/places/${item.placeId}`}>{item.placeName ?? item.placeId}</Link>
+                      <LinkButton onClick={() => open('place', item.placeId)}>{item.placeName ?? item.placeId}</LinkButton>
                     ) : (
                       item.title ?? item.name ?? '—'
                     )}
@@ -175,7 +165,7 @@ function ContentTab({ userId, kind }: { userId: string; kind: Kind }) {
                   <td>{formatDateTime(item.createdAt)}</td>
                   <td>
                     {item.id && (
-                      <Link className="btn btn-secondary btn-sm" to={`/place-suggestions/${item.id}`}>Chi tiết</Link>
+                      <Button variant="secondary" small onClick={() => open('suggestion', item.id)}>Chi tiết</Button>
                     )}
                   </td>
                 </tr>

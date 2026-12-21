@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Check, Compass, Heart, MapPin, MessageSquarePlus, Star } from 'lucide-react-native';
+import { Compass, Heart, MapPin, MessageSquarePlus, Star } from 'lucide-react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useAuthGate } from '../../shared/auth/AuthGate';
 import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
@@ -24,6 +24,7 @@ import {
   EmptyState,
   ErrorState,
   LoadingState,
+  SelectableRow,
   SelectField,
   SwitchRow,
   TextField,
@@ -267,20 +268,14 @@ export function PlaceSortModal() {
       {PLACE_SORT_OPTIONS.map(opt => {
         const active = filters.sort === opt.value;
         return (
-          <Pressable
+          <SelectableRow
             key={opt.value}
-            accessibilityRole="radio"
-            accessibilityLabel={opt.label}
-            accessibilityState={{ selected: active }}
-            style={[styles.sortRow, active && styles.sortRowActive]}
+            role="radio"
+            label={opt.label}
+            description={opt.description}
+            selected={active}
             onPress={() => pick(opt.value)}
-          >
-            <View style={styles.grow}>
-              <AppText variant="label">{opt.label}</AppText>
-              <AppText variant="caption" muted>{opt.description}</AppText>
-            </View>
-            {active && <Check size={18} color={colors.primary} />}
-          </Pressable>
+          />
         );
       })}
     </View>
@@ -632,17 +627,6 @@ const styles = StyleSheet.create({
   grow: { flex: 1 },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' },
   actionGrid: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
-  sortRow: {
-    padding: 14,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  sortRowActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   inlineRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   infoCard: { gap: 8 },

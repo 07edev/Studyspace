@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
 import type { ModerationDecision, Suggestion } from '@contracts/places';
+import { useModals } from '../../app/modalStack';
 import { PermissionGate } from '../../auth/guards';
 import { ApiError, api } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
@@ -15,7 +15,6 @@ import {
   LoadingState,
   Modal,
   ModalCancel,
-  PageHeader,
   TextArea,
   useSubmit,
   useToast,
@@ -23,6 +22,7 @@ import {
 import { formatValue } from '../audit/audit';
 import { DuplicateCheckModal } from '../places/components/DuplicateCheckModal';
 import { MapPicker } from '../places/components/MapPicker';
+import { PhotoGrid } from '../places/components/PhotoGrid';
 import {
   formatAddress,
   formatCoords,
@@ -37,73 +37,63 @@ import {
   summarizeHours,
 } from '../places/placeLabels';
 
-type ActiveModal = 'approve' | 'reject' | 'diff' | 'duplicate';
+type ActiveModal = 'approve' | 'reject' | 'duplicate';
 
-// ADM-14 - Chi tiet & duyet de xuat (+ A15 kiem tra trung, A29 duyet, A30 tu choi, A31 so sanh diff)
-export function SuggestionDetailPage() {
-  const { suggestionId = '' } = useParams();
+// ADM-14 - Chi tiet & duyet de xuat (gom A28 xem nhanh, A31 so sanh diff; + A15 kiem tra trung, A29 duyet, A30 tu choi)
+export function SuggestionDetailModal({ suggestionId, onClose }: { suggestionId: string; onClose: () => void }) {
+  const { open } = useModals();
   const [modal, setModal] = useState<ActiveModal>();
   const query = useApiQuery<Suggestion>(
     queryKeys.suggestions.detail(suggestionId),
     `/admin/place-suggestions/${suggestionId}`,
   );
+  const s = query.data;
 
-  if (query.isPending) return <LoadingState />;
-  if (query.error || !query.data) {
+  if (!s) {
     const missing = query.error instanceof ApiError && query.error.status === 404;
     return (
-      <div className="page">
-        <Link to="/place-suggestions">← Danh sách đề xuất</Link>
-        {missing ? (
+      <Modal title="Chi tiết đề xuất" size="XL" onClose={onClose}>
+        {query.isPending ? (
+          <LoadingState />
+        ) : missing ? (
           <EmptyState title="Không tìm thấy đề xuất" description="Đề xuất không tồn tại hoặc đã bị gỡ." />
         ) : (
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         )}
-      </div>
+      </Modal>
     );
   }
 
-  const s = query.data;
-  const title = s.proposedPlace?.name ?? s.placeName ?? `Đề xuất #${s.id.slice(-6)}`;
-
   return (
-    <div className="page">
-      <Link to="/place-suggestions">← Danh sách đề xuất</Link>
-      <PageHeader
-        title={title}
-        description={`${SUGGESTION_TYPE_LABEL[s.type]} · Người gửi: ${s.submittedBy.displayName} · v${s.version}`}
-        actions={
-          <>
-            {s.type === 'CREATE' && s.proposedPlace && (
-              <PermissionGate access={{ module: 'PLACES', action: 'CREATE' }}>
-                <Button variant="secondary" onClick={() => setModal('duplicate')}>
-                  Kiểm tra trùng
-                </Button>
-              </PermissionGate>
-            )}
-            {s.type === 'UPDATE' && s.changes && s.changes.length > 0 && (
-              <Button variant="secondary" onClick={() => setModal('diff')}>
-                So sánh chi tiết
-              </Button>
-            )}
-            {s.status === 'PENDING' && (
-              <PermissionGate access={{ module: 'SUGGESTIONS', action: 'MODERATE' }}>
-                <Button variant="danger" onClick={() => setModal('reject')}>Từ chối</Button>
-                <Button onClick={() => setModal('approve')}>Duyệt đề xuất</Button>
-              </PermissionGate>
-            )}
-          </>
-        }
-      />
-
+    <Modal
+      title={s.proposedPlace?.name ?? s.placeName ?? `Đề xuất #${s.id.slice(-6)}`}
+      description={`${SUGGESTION_TYPE_LABEL[s.type]} · Người gửi: ${s.submittedBy.displayName} · v${s.version}`}
+      size="XL"
+      onClose={onClose}
+      footer={
+        <>
+          {s.type === 'CREATE' && s.proposedPlace && (
+            <PermissionGate access={{ module: 'PLACES', action: 'CREATE' }}>
+              <Button variant="secondary" onClick={() => setModal('duplicate')}>Kiểm tra trùng</Button>
+            </PermissionGate>
+          )}
+          {s.status === 'PENDING' && (
+            <PermissionGate access={{ module: 'SUGGESTIONS', action: 'MODERATE' }}>
+              <Button variant="danger" onClick={() => setModal('reject')}>Từ chối</Button>
+              <Button onClick={() => setModal('approve')}>Duyệt đề xuất</Button>
+            </PermissionGate>
+          )}
+        </>
+      }
+    >
       <Card className="form">
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <Badge tone="info">{SUGGESTION_TYPE_LABEL[s.type]}</Badge>
           <Badge tone={SUGGESTION_STATUS_TONE[s.status]}>{SUGGESTION_STATUS_LABEL[s.status]}</Badge>
           {s.placeId && (
-            <Link className="btn btn-secondary btn-sm" to={`/places/${s.placeId}`}>
+            <Button variant="secondary" small onClick={() => open('place', s.placeId)}>
               Mở địa điểm liên quan
-            </Link>
+            </Button>
           )}
         </div>
         <dl className="facts">
@@ -182,26 +172,7 @@ export function SuggestionDetailPage() {
             {!s.proposedImages || s.proposedImages.length === 0 ? (
               <p className="muted">Người đề xuất chưa tải ảnh không gian lên.</p>
             ) : (
-              <div className="thumb-grid">
-                {s.proposedImages.map((img, idx) => (
-                  <div className="thumb-card" key={img.fileId}>
-                    {img.url ? (
-                      <a href={img.url} target="_blank" rel="noreferrer">
-                        <img
-                          src={img.url}
-                          alt={img.alt ?? `${s.proposedPlace?.name ?? 'Không gian'} - ảnh ${idx + 1}`}
-                        />
-                      </a>
-                    ) : (
-                      <div className="thumb-fallback">{img.fileId}</div>
-                    )}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <span className="muted" style={{ fontSize: 12 }}>#{idx + 1}</span>
-                      {img.isCover && <Badge tone="success">Ảnh bìa</Badge>}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <PhotoGrid images={s.proposedImages} name={s.proposedPlace.name} />
             )}
           </Card>
         </>
@@ -216,16 +187,6 @@ export function SuggestionDetailPage() {
             <DiffTable suggestion={s} />
           )}
         </Card>
-      )}
-
-      {/* A31 - Modal so sanh chi tiet */}
-      {modal === 'diff' && (
-        <Modal title="So sánh dữ liệu trước / sau khi duyệt" size="L" onClose={() => setModal(undefined)}>
-          <DiffTable suggestion={s} />
-          <div className="modal-actions">
-            <Button onClick={() => setModal(undefined)}>Đóng</Button>
-          </div>
-        </Modal>
       )}
 
       {/* A15 - Kiem tra trung lap */}
@@ -248,7 +209,7 @@ export function SuggestionDetailPage() {
           onClose={() => setModal(undefined)}
         />
       )}
-    </div>
+    </Modal>
   );
 }
 
