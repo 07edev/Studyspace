@@ -154,28 +154,48 @@ describe('PlaceProvidersService (mocked upstream HTTP)', () => {
     });
   });
 
-  it('supports searching by category + province without q and rejects when both q and category are absent', async () => {
+  it('loads default study candidates across sources when no filter is set, and filters by category + province + ward', async () => {
     const cfg = baseConfig();
     const svc = new PlaceProvidersService(cfg, new CandidateTokenService(cfg));
     const fetchedUrls: string[] = [];
     svc.setFetcher(
       vi.fn(async (url: string) => {
         fetchedUrls.push(url);
-        return new Response(JSON.stringify([]), { status: 200 });
+        if (url.startsWith('https://nominatim.test')) {
+          const qParam = new URL(url).searchParams.get('q') ?? '';
+          return new Response(
+            JSON.stringify([
+              {
+                osm_type: 'node',
+                osm_id: fetchedUrls.length,
+                name: `Place ${qParam}`,
+                display_name: `${qParam}, Việt Nam`,
+                lat: '21.0285',
+                lon: '105.8542',
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ search: [] }), { status: 200 });
       }),
     );
 
-    await expect(svc.searchCandidates({ providers: ['OSM'] })).rejects.toMatchObject({
-      code: 'VALIDATION_ERROR',
-    });
+    const defaultPage = await svc.searchCandidates({});
+    expect(defaultPage.items.length).toBeGreaterThanOrEqual(3);
+    const osmQueries = fetchedUrls
+      .filter(u => u.startsWith('https://nominatim.test'))
+      .map(u => new URL(u).searchParams.get('q'));
+    expect(osmQueries).toEqual(['thư viện', 'quán cà phê', 'coworking']);
 
-    const page = await svc.searchCandidates({
+    fetchedUrls.length = 0;
+    const filtered = await svc.searchCandidates({
       category: PlaceCategory.LIBRARY,
       province: 'Thành phố Hà Nội',
       ward: 'Phường Ba Đình',
       providers: ['OSM'],
     });
-    expect(page.items).toEqual([]);
+    expect(filtered.items).toHaveLength(1);
     expect(new URL(fetchedUrls[0]).searchParams.get('q')).toBe('thư viện, Phường Ba Đình, Thành phố Hà Nội');
   });
 

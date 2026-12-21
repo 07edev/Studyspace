@@ -151,26 +151,30 @@ describe('Places management (ADM-06, ADM-08, ADM-09, ADM-10)', () => {
 
     renderApp('/places/import');
     const user = userEvent.setup();
-    // Submitting without category shows required validation error
-    await user.click(await screen.findByRole('button', { name: 'Tìm ứng viên' }));
-    expect(screen.getByText('Vui lòng chọn gợi ý danh mục.')).toBeInTheDocument();
 
-    // Select category + province + ward WITHOUT typing any search keyword
-    await user.selectOptions(screen.getByLabelText(/Gợi ý danh mục/i), 'LIBRARY');
+    // Auto-loads candidates from all sources immediately without checkboxes or submit button
+    expect(await screen.findByText('Thư viện Trung Tâm')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tìm ứng viên' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/OpenStreetMap/i)).not.toBeInTheDocument();
+    expect(searchUrls[0]).not.toContain('providers=');
+
+    // Filter live by category + province + ward WITHOUT any submit button
+    await user.selectOptions(screen.getByLabelText(/^Danh mục$/i), 'LIBRARY');
     const provinceSelect = await screen.findByLabelText(/^Tỉnh \/ Thành phố$/i);
     await waitFor(() => expect(within(provinceSelect).getByText('Thành phố Hà Nội')).toBeInTheDocument());
     await user.selectOptions(provinceSelect, '01');
     const wardSelect = await screen.findByLabelText(/^Phường \/ Xã$/i);
     await waitFor(() => expect(within(wardSelect).getByText('Phường Ba Đình')).toBeInTheDocument());
     await user.selectOptions(wardSelect, '00004');
-    await user.click(screen.getByRole('button', { name: 'Tìm ứng viên' }));
 
-    expect(await screen.findByText('Thư viện Trung Tâm')).toBeInTheDocument();
-    expect(searchUrls[0]).toContain('category=LIBRARY');
-    expect(searchUrls[0]).toContain('province=Th%C3%A0nh+ph%E1%BB%91+H%C3%A0+N%E1%BB%99i');
-    expect(searchUrls[0]).toContain('ward=Ph%C6%B0%E1%BB%9Dng+Ba+%C4%90%C3%ACnh');
-    expect(searchUrls[0]).toContain('lat=21.0285');
-    expect(searchUrls[0]).not.toContain('q=');
+    await waitFor(() => {
+      const latest = searchUrls[searchUrls.length - 1];
+      expect(latest).toContain('category=LIBRARY');
+      expect(latest).toContain('province=Th%C3%A0nh+ph%E1%BB%91+H%C3%A0+N%E1%BB%99i');
+      expect(latest).toContain('ward=Ph%C6%B0%E1%BB%9Dng+Ba+%C4%90%C3%ACnh');
+      expect(latest).toContain('lat=21.0285');
+      expect(latest).not.toContain('q=');
+    });
     await user.click(screen.getByRole('button', { name: 'Dùng dữ liệu này' }));
 
     // Now on ADM-09 prefilled with candidate data
