@@ -4,7 +4,8 @@
  */
 
 import React from 'react';
-import { Linking, Text, TextInput } from 'react-native';
+import { Image, Linking, Text, TextInput } from 'react-native';
+import Video from 'react-native-video';
 import ReactTestRenderer from 'react-test-renderer';
 import StudySpaceApp from '../src/app/StudySpaceApp';
 import { createApiClient } from '../src/shared/api/client';
@@ -90,6 +91,15 @@ const press = async (title: string) => {
     await target.props.onPress();
   });
 };
+const pressAccessible = async (label: string) => {
+  const target = tree.root.findAll(n =>
+    n.props.accessibilityLabel === label && typeof n.props.onPress === 'function',
+  ).at(-1);
+  if (!target) throw new Error(`no accessible control "${label}"`);
+  await act(async () => {
+    await target.props.onPress();
+  });
+};
 const pressChip = async (label: string) => {
   const chip = tree.root.findAll(n => n.props.accessibilityLabel === label && typeof n.props.onPress === 'function').at(-1);
   if (!chip) throw new Error(`no chip "${label}"`);
@@ -138,17 +148,19 @@ describe('Cộng đồng (USR-18)', () => {
     expect(everything()).toContain('Mẹo ôn thi cuối kỳ');
     expect(everything()).toContain('Lan Phạm');
 
-    await press('Thích · 2');
+    await pressAccessible('Thích');
     await settle();
     expect(calls.some(c => c.method === 'PUT' && c.path === '/posts/p1/likes/me')).toBe(true);
-    await press('Đã thích · 3');
+    await pressAccessible('Bỏ thích');
     expect(calls.some(c => c.method === 'DELETE' && c.path === '/posts/p1/likes/me')).toBe(true);
 
-    await press('Lọc bài viết');
+    await pressAccessible('Mở bộ lọc');
+    await type('Tìm kiếm', 'Kinh nghiệm');
     await type('Chủ đề', 'Kinh nghiệm');
     await pressChip('Nhiều lượt thích');
     await settle();
     const last = calls.filter(c => c.path === '/posts').at(-1)!;
+    expect(last.query.get('q')).toBe('Kinh nghiệm');
     expect(last.query.get('category')).toBe('Kinh nghiệm');
     expect(last.query.get('sort')).toBe('POPULAR');
   });
@@ -161,8 +173,8 @@ describe('Cộng đồng (USR-18)', () => {
     await mount(session);
     await openTab('Community');
     await settle();
-    await press('•••');
-    await press('Báo cáo');
+    await pressAccessible('Tùy chọn bài viết');
+    await pressAccessible('Báo cáo');
     await pressChip('Lý do khác');
     await type('Mô tả (bắt buộc)', 'ngắn');
     expect(buttons('Gửi báo cáo').at(-1)!.props.disabled).toBe(true);
@@ -178,16 +190,40 @@ describe('Cộng đồng (USR-18)', () => {
     const { session } = makeApp({
       'GET /posts': () => ok(pageOf([post({ commentsCount: 1 })])),
       'GET /posts/p1': () => ok(post({ commentsCount: 1 })),
-      'GET /posts/p1/comments': () => ok(pageOf([{ id: 'c1', postId: 'p1', author: { id: 'u9', displayName: 'Minh' }, content: 'Cảm ơn bạn!', status: 'PUBLISHED', replyCount: 0, createdAt: '2026-11-02T00:00:00.000Z' }])),
+      'GET /posts/p1/comments': () => ok(pageOf([{ id: 'c1', postId: 'p1', author: { id: 'u9', displayName: 'Minh' }, content: 'Cảm ơn bạn!', status: 'PUBLISHED', replyCount: 0, likesCount: 0, isLiked: false, createdAt: '2026-11-02T00:00:00.000Z' }])),
     });
+
     await mount(session);
     await openTab('Community');
     await settle();
-    await press('Bình luận · 1');
+    await pressAccessible('Bình luận');
     await settle();
     await settle();
     expect(everything()).toContain('Chi tiết bài viết');
     expect(everything()).toContain('Cảm ơn bạn!');
+  });
+
+  test('orders video before multiple images and exposes file access', async () => {
+    const { session, calls } = makeApp({
+      'GET /posts': () => ok(pageOf([post({
+        imageFileIds: ['i1', 'i2'],
+        videoFileIds: ['v1'],
+      })])),
+      'GET /files/v1/access': () => ok({ url: 'https://files.test/v1.mp4', expiresAt: '2026-11-02T00:05:00.000Z', previewSupported: true }),
+      'GET /files/i1/access': () => ok({ url: 'https://files.test/i1.jpg', expiresAt: '2026-11-02T00:05:00.000Z', previewSupported: true }),
+      'GET /files/i2/access': () => ok({ url: 'https://files.test/i2.jpg', expiresAt: '2026-11-02T00:05:00.000Z', previewSupported: true }),
+    });
+    await mount(session);
+    await openTab('Community');
+    await settle();
+    await settle();
+    expect(calls.some(c => c.path === '/files/v1/access')).toBe(true);
+    expect(calls.some(c => c.path === '/files/i1/access')).toBe(true);
+    expect(calls.some(c => c.path === '/files/i2/access')).toBe(true);
+    expect(tree.root.findAllByType(Video)).toHaveLength(1);
+    expect(tree.root.findAllByType(Image).filter(node =>
+      node.props.source?.uri?.startsWith('https://files.test/i'),
+    )).toHaveLength(2);
   });
 });
 
@@ -204,7 +240,7 @@ describe('Tài liệu (USR-23)', () => {
     await openTab('Documents');
     await settle();
     expect(everything()).toContain('Slide Kinh tế vi mô');
-    await press('Lọc tài liệu');
+    await pressAccessible('Mở bộ lọc');
     await pressChip('PowerPoint');
     await settle();
     expect(calls.filter(c => c.path === '/documents').at(-1)!.query.get('format')).toBe('PPTX');
@@ -236,7 +272,7 @@ describe('Thông báo (U45)', () => {
     await mount(session);
     await openTab('Community');
     await settle();
-    await press('Thông báo · 2');
+    await pressAccessible('Thông báo');
     await settle();
     expect(everything()).toContain('2 chưa đọc');
     await press('Đánh dấu tất cả đã đọc');

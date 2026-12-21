@@ -31,7 +31,7 @@ export type ModalRoute =
   | { name: 'auth-required'; reason: string }
   | { name: 'feature'; feature: FeatureId }
   | { name: 'post-editor'; postId?: string }
-  | { name: 'document-editor' }
+  | { name: 'document-editor'; documentId?: string }
   | { name: 'post-comments'; postId: string }
   // U54 (TV3). TV2 opens it for PLACE/REVIEW, TV1 for USER.
   | { name: 'report-content'; targetType: 'PLACE' | 'REVIEW' | 'POST' | 'COMMENT' | 'DOCUMENT' | 'USER'; targetId: string }

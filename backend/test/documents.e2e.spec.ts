@@ -40,7 +40,7 @@ class CleanScanner extends FileScanner {
 
 let env: TestEnv;
 const http = () => request(env.app.getHttpServer());
-type Method = 'get' | 'post' | 'patch';
+type Method = 'get' | 'post' | 'patch' | 'delete';
 const call = (method: Method, path: string, userId?: string, body?: object) => {
   const req = http()[method](`/api/v1${path}`);
   if (userId) req.set('Authorization', `Bearer ${env.token(userId)}`);
@@ -170,5 +170,31 @@ describe('Documents (S3: upload → PENDING → review → access)', () => {
     await call('patch', `/admin/documents/${created.body.data.id}/moderation`, adminId, {
       action: 'APPROVE', expectedVersion: 1,
     }).expect(403);
+  });
+
+  it('allows owner to update and soft-delete a document, but rejects another user', async () => {
+    const owner = await env.createUser();
+    const other = await env.createUser();
+    const fileId = await readyFile(owner);
+    const created = await call('post', '/documents', owner, documentBody(fileId)).expect(201);
+    const documentId = created.body.data.id as string;
+
+    await call('patch', `/documents/${documentId}`, other, { title: 'Không phải của tôi' }).expect(403);
+    const updated = await call('patch', `/documents/${documentId}`, owner, {
+      title: 'Đề cương đã cập nhật',
+      description: 'Đã chỉnh sửa.',
+      visibility: 'PRIVATE',
+    }).expect(200);
+    expect(updated.body.data).toMatchObject({
+      title: 'Đề cương đã cập nhật',
+      description: 'Đã chỉnh sửa.',
+      visibility: 'PRIVATE',
+      status: 'PENDING',
+      version: 2,
+    });
+
+    await call('delete', `/documents/${documentId}`, other).expect(403);
+    await call('delete', `/documents/${documentId}`, owner).expect(204);
+    await call('get', `/documents/${documentId}`, owner).expect(404);
   });
 });

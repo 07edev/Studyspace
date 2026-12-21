@@ -40,11 +40,12 @@ const isOpen = (report: AdminReport) => report.status === 'OPEN' || report.statu
 
 // ---------------------------------------------------------------- ADM-22 Danh sách báo cáo
 
-export function ReportsAdminPage() {
+// `embedded`: shown inside the dashboard queue modal (TV1 ModalHost), which already has the title.
+export function ReportsAdminPage({ embedded, initialStatus = 'OPEN' }: { embedded?: boolean; initialStatus?: string }) {
   const navigate = useNavigate();
   const admin = useAdmin();
   const [q, setQ] = useState('');
-  const [status, setStatus] = useState('OPEN');
+  const [status, setStatus] = useState(initialStatus);
   const [targetType, setTargetType] = useState('');
   const [assignedTo, setAssignedTo] = useState('');
   const [assigning, setAssigning] = useState<AdminReport>();
@@ -94,7 +95,7 @@ export function ReportsAdminPage() {
 
   return (
     <div className="page">
-      <PageHeader title="Danh sách báo cáo" description="Lọc theo đối tượng, trạng thái, người xử lý; phân công trước khi ra quyết định." />
+      {!embedded && <PageHeader title="Danh sách báo cáo" description="Lọc theo đối tượng, trạng thái, người xử lý; phân công trước khi ra quyết định." />}
       <Card>
         <div className="toolbar" role="search">
           <TextField label="Tìm kiếm" value={q} onChange={event => setQ(event.target.value)} placeholder="Mã báo cáo/đối tượng hoặc mô tả" maxLength={100} />

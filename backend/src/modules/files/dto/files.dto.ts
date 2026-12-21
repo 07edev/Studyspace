@@ -12,6 +12,8 @@ const CONTENT_TYPES = [
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'text/plain',
+  'video/mp4',
+  'video/webm',
 ] as const;
 
 export class FileUploadInitDto {
@@ -25,7 +27,7 @@ export class FileUploadInitDto {
   @IsString() @IsIn(CONTENT_TYPES)
   contentType: (typeof CONTENT_TYPES)[number];
 
-  @Type(() => Number) @IsInt() @Min(1) @Max(20_000_000)
+  @Type(() => Number) @IsInt() @Min(1) @Max(100_000_000)
   sizeBytes: number;
 
   @IsOptional() @IsString() @Matches(SHA256)

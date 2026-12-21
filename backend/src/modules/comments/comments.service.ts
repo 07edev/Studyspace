@@ -9,6 +9,7 @@ import { AuditService } from '../audit/audit.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { Post, PostStatus } from '../posts/post.schema';
 import { Comment, CommentStatus } from './comment.schema';
+import { CommentLike } from './comment-like.schema';
 import {
   AdminCommentsQuery,
   CommentModerationDto,
@@ -25,6 +26,7 @@ type CommentRecord = {
   content: string;
   status: CommentStatus;
   replyCount?: number;
+  likesCount?: number;
   version?: number;
   createdAt: Date;
   updatedAt: Date;
@@ -39,6 +41,7 @@ const forbidden = () => new ApiException(403, 'FORBIDDEN', 'Bạn không có quy
 export class CommentsService {
   constructor(
     @InjectModel(Comment.name) private readonly comments: Model<Comment>,
+    @InjectModel(CommentLike.name) private readonly likes: Model<CommentLike>,
     @InjectModel(Post.name) private readonly posts: Model<Post>,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
@@ -70,7 +73,7 @@ export class CommentsService {
     return comment.version ?? 1;
   }
 
-  async list(postId: string, query: CommentsQuery) {
+  async list(postId: string, query: CommentsQuery, viewerId?: string) {
     const post = await this.posts.findOne({
       _id: this.id(postId),
       status: PostStatus.PUBLISHED,
@@ -99,7 +102,18 @@ export class CommentsService {
       this.comments.find(filter).sort({ createdAt: 1, _id: 1 }).skip(skip).limit(limit).lean(),
       this.comments.countDocuments(filter),
     ]);
-    return toPage(await this.presentMany(rows), total, page, limit);
+    const liked = viewerId && rows.length
+      ? await this.likes.find({
+          userId: this.id(viewerId),
+          commentId: { $in: rows.map(row => row._id) },
+        }).distinct('commentId')
+      : [];
+    return toPage(
+      await this.presentMany(rows, false, new Set(liked.map(String))),
+      total,
+      page,
+      limit,
+    );
   }
 
   async adminList(query: AdminCommentsQuery) {
@@ -302,16 +316,72 @@ export class CommentsService {
     }
   }
 
+  async like(commentId: string, userId: string) {
+        const id = this.id(commentId);
+        const comment = await this.comments.findOne({
+          _id: id,
+          status: CommentStatus.PUBLISHED,
+        }).select('_id');
+        if (!comment) throw notFound();
+        try {
+          const result = await this.likes.updateOne(
+            { userId: this.id(userId), commentId: id },
+            { $setOnInsert: { userId: this.id(userId), commentId: id } },
+            { upsert: true },
+          );
+          if (result.upsertedCount) {
+            await this.comments.updateOne({ _id: id }, { $inc: { likesCount: 1 } });
+          }
+        } catch (error) {
+          if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 11000) {
+            throw error;
+          }
+        }
+        return { liked: true };
+  }
+
+  async unlike(commentId: string, userId: string) {
+        const id = this.id(commentId);
+        const comment = await this.comments.findOne({
+          _id: id,
+          status: CommentStatus.PUBLISHED,
+        }).select('_id');
+        if (!comment) throw notFound();
+        const removed = await this.likes.deleteOne({ userId: this.id(userId), commentId: id });
+        if (removed.deletedCount) {
+          await this.comments.updateOne(
+            { _id: id, likesCount: { $gt: 0 } },
+            { $inc: { likesCount: -1 } },
+          );
+        }
+  }
+
   private async presentOne(comment: CommentRecord, includeModerated = false) {
     return this.present(comment, await this.authors.one(String(comment.authorId)), includeModerated);
   }
 
-  private async presentMany(rows: CommentRecord[], includeModerated = false) {
+  private async presentMany(
+    rows: CommentRecord[],
+    includeModerated = false,
+    liked = new Set<string>(),
+  ) {
     const authors = await this.authors.many(rows.map(row => String(row.authorId)));
-    return rows.map(row => this.present(row, authors.get(String(row.authorId))!, includeModerated));
+    return rows.map(row =>
+      this.present(
+        row,
+        authors.get(String(row.authorId))!,
+        includeModerated,
+        liked.has(String(row._id)),
+      ),
+    );
   }
 
-  private present(comment: CommentRecord, author: PublicAuthor, includeModerated = false) {
+  private present(
+    comment: CommentRecord,
+    author: PublicAuthor,
+    includeModerated = false,
+    isLiked = false,
+  ) {
     return {
       id: String(comment._id),
       postId: String(comment.postId),
@@ -321,6 +391,8 @@ export class CommentsService {
       content: includeModerated || comment.status === CommentStatus.PUBLISHED ? comment.content : '',
       status: comment.status,
       replyCount: comment.replyCount ?? 0,
+      likesCount: comment.likesCount ?? 0,
+      isLiked,
       version: comment.version ?? 1,
       createdAt: comment.createdAt,
       updatedAt: comment.updatedAt,

@@ -12,6 +12,7 @@ import { FileUploadInitDto } from './dto/files.dto';
 import { FileReadyRef } from '../users/ports';
 
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const VIDEO_TYPES = new Set(['video/mp4', 'video/webm']);
 const DOCUMENT_TYPES = new Set([
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -48,6 +49,7 @@ export class FilesService extends FileReadyRef {
   /** MIME and size policy per purpose (FileUploadInit: images ≤10 MB, documents ≤20 MB). */
   private policy(purpose: FilePurpose): { types: Set<string>; maxBytes: number } {
     if (purpose === FilePurpose.DOCUMENT) return { types: DOCUMENT_TYPES, maxBytes: 20_000_000 };
+    if (purpose === FilePurpose.POST_VIDEO) return { types: VIDEO_TYPES, maxBytes: 100_000_000 };
     if (purpose === FilePurpose.EVIDENCE) {
       return { types: new Set([...IMAGE_TYPES, ...DOCUMENT_TYPES]), maxBytes: 20_000_000 };
     }
@@ -231,7 +233,10 @@ export class FilesService extends FileReadyRef {
     return {
       url,
       expiresAt,
-      previewSupported: file.contentType === 'application/pdf' || file.contentType.startsWith('image/'),
+      previewSupported:
+        file.contentType === 'application/pdf' ||
+        file.contentType.startsWith('image/') ||
+        file.contentType.startsWith('video/'),
     };
   }
 
@@ -280,6 +285,13 @@ export class FilesService extends FileReadyRef {
       } catch {
         return false;
       }
+    }
+    if (contentType === 'video/mp4') {
+      return bytes.length >= 12 && bytes.subarray(4, 8).toString('ascii') === 'ftyp';
+    }
+    if (contentType === 'video/webm') {
+      return bytes.length >= 4 &&
+        bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
     }
     return false;
   }
