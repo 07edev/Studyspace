@@ -4,8 +4,7 @@ import { Bell, KeyRound, ShieldCheck, UserPen, type LucideIcon } from 'lucide-re
 import { useModal } from '../../navigation/ModalCoordinator';
 import type { ModalRoute } from '../../navigation/types';
 import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
-import { colors } from '../../shared/theme/tokens';
-import { AppText, Button, EmptyState, MenuGroup, MenuRow, SwitchRow, TextField, useToast } from '../../shared/ui';
+import { AppText, Button, EmptyState, FormError, MenuGroup, MenuRow, SwitchRow, TextField, useToast } from '../../shared/ui';
 import { useDirtyGuard, useSubmit } from '../auth/formHooks';
 import { profileApi } from './profileApi';
 
@@ -160,17 +159,13 @@ export function DeleteAccountForm({ onGuest }: { onGuest: () => void }) {
         value={confirmed}
         onValueChange={setConfirmed}
       />
-      {(local.confirm ?? submit.fields.confirm) && (
-        <AppText variant="caption" style={styles.error}>
-          {local.confirm ?? submit.fields.confirm}
-        </AppText>
-      )}
+      <FormError>{local.confirm ?? submit.fields.confirm}</FormError>
       {submit.message && (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
+        <FormError>
           {reauth && !hasPassword
             ? `${submit.message} Hãy đăng xuất, đăng nhập lại bằng Google rồi thử lại.`
             : submit.message}
-        </AppText>
+        </FormError>
       )}
       <Button title="Gửi yêu cầu xóa tài khoản" onPress={onSubmit} loading={submit.pending} />
       <Button title="Giữ tài khoản" variant="ghost" onPress={close} />
@@ -182,5 +177,4 @@ const styles = StyleSheet.create({
   form: { gap: 16 },
   account: { gap: 4 },
   reason: { minHeight: 90 },
-  error: { color: colors.error },
 });

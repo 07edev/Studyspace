@@ -54,6 +54,8 @@ describe('Brevo config', () => {
     const prod = loadConfig({
       ...baseEnv,
       NODE_ENV: 'production',
+      FILE_S3_BUCKET: 'studyspace-test',
+      CLAMAV_HOST: 'clamav',
       BREVO_API_KEY: 'xkeysib-prod-key',
       BREVO_SENDER_EMAIL: 'auth@studyspace.vn',
       BREVO_SENDER_NAME: 'StudySpace Auth',

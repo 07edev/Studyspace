@@ -1,6 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
 import type { Page } from '@contracts/api';
 import type {
   BatchImportResult,
@@ -10,7 +9,7 @@ import type {
   ProviderHealthItem,
   TaxonomyItem,
 } from '@contracts/places';
-import { ForbiddenPage, PermissionGate } from '../../auth/guards';
+import { useModals } from '../../app/modalStack';
 import { api } from '../../lib/api';
 import { formatDateTime, useDebounced } from '../../lib/format';
 import { queryKeys, useApiQuery, usePagedQuery } from '../../lib/query';
@@ -20,8 +19,8 @@ import {
   Card,
   Checkbox,
   DataTable,
+  LinkButton,
   Modal,
-  PageHeader,
   SelectField,
   TextField,
   useToast,
@@ -40,6 +39,13 @@ import {
   VN_PROVINCE_CENTERS,
 } from './placeLabels';
 
+const BATCH_STATUS_LABEL: Record<string, string> = {
+  CREATED: 'Tạo mới',
+  UPDATED: 'Cập nhật',
+  DUPLICATE: 'Trùng lặp',
+  FAILED: 'Thất bại',
+};
+
 const ALL_PROVIDERS: PlaceSearchProvider[] = [
   'OVERPASS',
   'PHOTON',
@@ -52,16 +58,8 @@ const ALL_PROVIDERS: PlaceSearchProvider[] = [
 
 // ADM-08 - Da nguon API (Overpass / Photon / Nominatim / Wikidata / Geoapify / Goong / Google Places)
 // + chon nhieu nguon & xem suc khoe provider + chon tat ca & nhap hang loat
-export function PlaceImportPage() {
-  return (
-    <PermissionGate access={{ module: 'PLACES', action: 'CREATE' }} fallback={<ForbiddenPage />}>
-      <PlaceImportContent />
-    </PermissionGate>
-  );
-}
-
-function PlaceImportContent() {
-  const navigate = useNavigate();
+export function PlaceImportModal({ onClose }: { onClose: () => void }) {
+  const { open } = useModals();
   const toast = useToast();
   const qc = useQueryClient();
 
@@ -206,12 +204,11 @@ function PlaceImportContent() {
   };
 
   const useCandidate = (c: PlaceCandidate) => {
-    navigate('/places/new', {
-      state: {
-        candidate: c,
-        provinceCode: provinceCode || c.provinceCode || undefined,
-        wardCode: wardCode || c.wardCode || undefined,
-      },
+    setPreviewCandidate(undefined);
+    open('place-new', '', {
+      candidate: c,
+      provinceCode: provinceCode || c.provinceCode || undefined,
+      wardCode: wardCode || c.wardCode || undefined,
     });
   };
 
@@ -373,43 +370,43 @@ function PlaceImportContent() {
   ];
 
   return (
-    <div className="page">
-      <Link to="/places">← Danh sách địa điểm</Link>
-      <PageHeader title="Nhập địa điểm từ nguồn ngoài" />
-
+    <Modal
+      title="Nhập địa điểm từ nguồn ngoài"
+      description="Tích chọn nhiều ứng viên để nhập hàng loạt, hoặc dùng từng ứng viên để điền sẵn biểu mẫu."
+      size="XL"
+      dirty={selectedList.length > 0}
+      onClose={onClose}
+      footer={selectedList.length > 0 && (
+        <>
+          <strong className="foot-note">Đã chọn {selectedList.length} ứng viên</strong>
+          <Button variant="ghost" onClick={() => setSelectedTokens({})}>Bỏ chọn</Button>
+          <Button onClick={() => { setBatchReport(undefined); setBatchModalOpen(true); }}>
+            Xem trước & nhập hàng loạt ({selectedList.length})
+          </Button>
+        </>
+      )}
+    >
       {/* Trang thai hoat dong cua tung provider + chon nhieu nguon */}
       {healthItems.length > 0 && (
-        <Card>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-            <strong style={{ fontSize: 14 }}>Nguồn dữ liệu & trạng thái hoạt động</strong>
-            <Button variant="ghost" small onClick={() => void healthQuery.refetch()}>
+        <section>
+          <div className="section-head">
+            <h3>Nguồn dữ liệu & trạng thái hoạt động</h3>
+            <Button variant="ghost" small loading={healthQuery.isFetching} onClick={() => void healthQuery.refetch()}>
               Kiểm tra lại trạng thái
             </Button>
           </div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="chip-row">
             {ALL_PROVIDERS.filter(code => {
               const info = healthItems.find(h => h.provider === code);
               return !info || info.configured;
             }).map(code => {
               const info = healthItems.find(h => h.provider === code);
               const status = info?.status ?? 'HEALTHY';
-              const checked = selectedProviders.includes(code);
               return (
-                <div
-                  key={code}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '4px 8px',
-                    border: '1px solid var(--border, #e2e8f0)',
-                    borderRadius: 8,
-                  }}
-                  title={info?.diagnosticHint || info?.lastError || info?.licenseNotice}
-                >
+                <div key={code} className="provider-chip" title={info?.diagnosticHint || info?.lastError || info?.licenseNotice}>
                   <Checkbox
                     label={PROVIDER_ENGINE_LABEL[code]}
-                    checked={checked}
+                    checked={selectedProviders.includes(code)}
                     onChange={() => toggleProvider(code)}
                   />
                   <Badge tone={PROVIDER_HEALTH_TONE[status]}>
@@ -420,124 +417,115 @@ function PlaceImportContent() {
               );
             })}
           </div>
-        </Card>
+        </section>
       )}
 
       {/* Bo loc truc tiep */}
       <Card>
-            <div className="form" role="search">
-              <div className="form-grid">
-                <TextField
-                  label="Tìm kiếm"
-                  placeholder="Tên quán, trà sữa, cà phê sách, nhà sách, Cầu Giấy, Sài Gòn…"
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                  maxLength={160}
-                />
-                <SelectField
-                  label="Danh mục"
-                  placeholder="Tất cả danh mục"
-                  value={category}
-                  onChange={e => setCategory(e.target.value as PlaceCategory | '')}
-                  options={PLACE_CATEGORY_OPTIONS}
-                />
-                <SelectField
-                  label="Tỉnh / Thành phố"
-                  placeholder={provincesQuery.isPending ? 'Đang tải tỉnh/thành…' : 'Toàn quốc'}
-                  value={provinceCode}
-                  onChange={e => {
-                    const next = e.target.value;
-                    setProvinceCode(next);
-                    setWardCode('');
-                    if (!next) setRadiusText('');
-                  }}
-                  options={provinceOptions}
-                />
-                <SelectField
-                  label="Phường / Xã"
-                  placeholder={
-                    !provinceCode
-                      ? 'Chọn tỉnh/thành trước'
-                      : wardsQuery.isPending
-                        ? 'Đang tải phường/xã…'
-                        : 'Tất cả phường/xã'
-                  }
-                  value={wardCode}
-                  onChange={e => setWardCode(e.target.value)}
-                  options={wardOptions}
-                  disabled={!provinceCode || wardsQuery.isPending}
-                />
-                <TextField
-                  label="Bán kính (mét)"
-                  type="number"
-                  min={100}
-                  max={25000}
-                  placeholder={!provinceCode ? 'Chọn tỉnh/thành trước' : 'Không giới hạn (vd: 5000)'}
-                  value={radiusText}
-                  onChange={e => setRadiusText(e.target.value)}
-                  disabled={!provinceCode}
-                />
-              </div>
+        <div className="form" role="search">
+          <div className="form-grid">
+            <TextField
+              label="Tìm kiếm"
+              placeholder="Tên quán, trà sữa, cà phê sách, nhà sách, Cầu Giấy, Sài Gòn…"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              maxLength={160}
+            />
+            <SelectField
+              label="Danh mục"
+              placeholder="Tất cả danh mục"
+              value={category}
+              onChange={e => setCategory(e.target.value as PlaceCategory | '')}
+              options={PLACE_CATEGORY_OPTIONS}
+            />
+            <SelectField
+              label="Tỉnh / Thành phố"
+              placeholder={provincesQuery.isPending ? 'Đang tải tỉnh/thành…' : 'Toàn quốc'}
+              value={provinceCode}
+              onChange={e => {
+                const next = e.target.value;
+                setProvinceCode(next);
+                setWardCode('');
+                if (!next) setRadiusText('');
+              }}
+              options={provinceOptions}
+            />
+            <SelectField
+              label="Phường / Xã"
+              placeholder={
+                !provinceCode
+                  ? 'Chọn tỉnh/thành trước'
+                  : wardsQuery.isPending
+                    ? 'Đang tải phường/xã…'
+                    : 'Tất cả phường/xã'
+              }
+              value={wardCode}
+              onChange={e => setWardCode(e.target.value)}
+              options={wardOptions}
+              disabled={!provinceCode || wardsQuery.isPending}
+            />
+            <TextField
+              label="Bán kính (mét)"
+              type="number"
+              min={100}
+              max={25000}
+              placeholder={!provinceCode ? 'Chọn tỉnh/thành trước' : 'Không giới hạn (vd: 5000)'}
+              value={radiusText}
+              onChange={e => setRadiusText(e.target.value)}
+              disabled={!provinceCode}
+            />
+          </div>
 
-              {(hasActiveFilters || list.isFetching || shortSearchHint || radiusInvalid || selectedList.length > 0) && (
-                <div className="toolbar">
-                  {selectedList.length > 0 && (
-                    <>
-                      <Button onClick={() => { setBatchReport(undefined); setBatchModalOpen(true); }}>
-                        Xem trước & nhập hàng loạt ({selectedList.length})
-                      </Button>
-                      <Button variant="ghost" onClick={() => setSelectedTokens({})}>
-                        Bỏ chọn
-                      </Button>
-                    </>
-                  )}
-                  {hasActiveFilters && (
-                    <Button variant="ghost" onClick={resetFilters}>
-                      Xóa bộ lọc
-                    </Button>
-                  )}
-                  {list.isFetching && !list.isPending && (
-                    <span className="muted" style={{ fontSize: 13 }}>
-                      Đang cập nhật danh sách…
-                    </span>
-                  )}
-                  {list.data && !list.isPending && (
-                    <span className="muted" style={{ fontSize: 13 }}>
-                      Tìm thấy <strong>{list.data.pagination.total}</strong> ứng viên
-                      {pageItems.filter(i => i.existingPlaceId).length > 0
-                        ? ` · ${pageItems.filter(i => i.existingPlaceId).length} trùng trên trang này`
-                        : ''}
-                    </span>
-                  )}
-                  {shortSearchHint && (
-                    <span className="muted" style={{ fontSize: 13 }}>
-                      Nhập tối thiểu 2 ký tự để lọc theo từ khóa.
-                    </span>
-                  )}
-                  {radiusInvalid && (
-                    <span className="form-error" role="alert">
-                      Bán kính lọc phải nằm trong khoảng 100 đến 25.000 mét.
-                    </span>
-                  )}
-                </div>
+          {(hasActiveFilters || list.isFetching || shortSearchHint || radiusInvalid) && (
+            <div className="toolbar">
+              {hasActiveFilters && (
+                <Button variant="ghost" onClick={resetFilters}>
+                  Xóa bộ lọc
+                </Button>
+              )}
+              {list.isFetching && !list.isPending && (
+                <span className="muted" style={{ fontSize: 13 }}>
+                  Đang cập nhật danh sách…
+                </span>
+              )}
+              {list.data && !list.isPending && (
+                <span className="muted" style={{ fontSize: 13 }}>
+                  Tìm thấy <strong>{list.data.pagination.total}</strong> ứng viên
+                  {pageItems.filter(i => i.existingPlaceId).length > 0
+                    ? ` · ${pageItems.filter(i => i.existingPlaceId).length} trùng trên trang này`
+                    : ''}
+                </span>
+              )}
+              {shortSearchHint && (
+                <span className="muted" style={{ fontSize: 13 }}>
+                  Nhập tối thiểu 2 ký tự để lọc theo từ khóa.
+                </span>
+              )}
+              {radiusInvalid && (
+                <span className="form-error" role="alert">
+                  Bán kính lọc phải nằm trong khoảng 100 đến 25.000 mét.
+                </span>
               )}
             </div>
-          </Card>
+          )}
+        </div>
+      </Card>
 
-          <DataTable
-            query={list}
-            columns={columns}
-            rowKey={c => c.candidateToken}
-            page={list.page}
-            onPageChange={list.setPage}
-            caption="Danh sách ứng viên từ nguồn ngoài"
-            emptyTitle={hasActiveFilters ? 'Không tìm thấy ứng viên phù hợp' : 'Chưa có ứng viên nào từ nguồn ngoài'}
-            emptyDescription={
-              hasActiveFilters
-                ? 'Thử thay đổi từ khóa, chọn danh mục/khu vực khác hoặc xóa bộ lọc.'
-                : 'Hệ thống đang tải dữ liệu từ nguồn ngoài; bạn có thể thử lại hoặc chọn bộ lọc cụ thể.'
-            }
-          />
+      <DataTable
+        query={list}
+        columns={columns}
+        rowKey={c => c.candidateToken}
+        page={list.page}
+        onPageChange={list.setPage}
+        caption="Danh sách ứng viên từ nguồn ngoài"
+        onRowClick={setPreviewCandidate}
+        emptyTitle={hasActiveFilters ? 'Không tìm thấy ứng viên phù hợp' : 'Chưa có ứng viên nào từ nguồn ngoài'}
+        emptyDescription={
+          hasActiveFilters
+            ? 'Thử thay đổi từ khóa, chọn danh mục/khu vực khác hoặc xóa bộ lọc.'
+            : 'Hệ thống đang tải dữ liệu từ nguồn ngoài; bạn có thể thử lại hoặc chọn bộ lọc cụ thể.'
+        }
+      />
 
       {/* Modal xem truoc & nhap hang loat */}
       {batchModalOpen && (
@@ -547,7 +535,7 @@ function PlaceImportContent() {
           onClose={() => setBatchModalOpen(false)}
         >
           {!batchReport ? (
-            <div className="stack">
+            <div className="form">
               <div className="form-grid">
                 <SelectField
                   label="Trạng thái sau khi nhập (kiểm duyệt)"
@@ -605,7 +593,7 @@ function PlaceImportContent() {
               </div>
             </div>
           ) : (
-            <div className="stack">
+            <div className="form">
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <Badge tone="info">Tổng xử lý: {batchReport.total}</Badge>
                 <Badge tone="success">Tạo mới: {batchReport.created}</Badge>
@@ -627,9 +615,7 @@ function PlaceImportContent() {
                       <tr key={`${r.name}-${idx}`}>
                         <td>
                           {r.placeId ? (
-                            <Link to={`/places/${r.placeId}`} onClick={() => setBatchModalOpen(false)}>
-                              {r.name}
-                            </Link>
+                            <LinkButton onClick={() => open('place', r.placeId)}>{r.name}</LinkButton>
                           ) : (
                             r.name
                           )}
@@ -646,7 +632,7 @@ function PlaceImportContent() {
                                     : 'danger'
                             }
                           >
-                            {r.status}
+                            {BATCH_STATUS_LABEL[r.status] ?? r.status}
                           </Badge>
                         </td>
                         <td className="muted">{r.message ?? '—'}</td>
@@ -700,6 +686,6 @@ function PlaceImportContent() {
           onClose={() => setDupCandidate(undefined)}
         />
       )}
-    </div>
+    </Modal>
   );
 }

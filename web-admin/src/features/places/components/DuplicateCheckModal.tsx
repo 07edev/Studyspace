@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import type { DuplicateCheck, DuplicateResult } from '@contracts/places';
+import { useModals } from '../../../app/modalStack';
 import { api } from '../../../lib/api';
 import { Badge, Button, EmptyState, ErrorState, LoadingState, Modal, TextArea } from '../../../ui';
 import { PLACE_CATEGORY_LABEL, PLACE_STATUS_LABEL, PLACE_STATUS_TONE } from '../placeLabels';
@@ -15,6 +15,7 @@ export function DuplicateCheckModal({
   onClose: () => void;
   onOverride?: (reason: string) => void;
 }) {
+  const { open } = useModals();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>();
   const [result, setResult] = useState<DuplicateResult>();
@@ -106,9 +107,9 @@ export function DuplicateCheckModal({
                       <td>{Math.round(item.distanceMeters)} m</td>
                       <td>{Math.round(item.similarityScore * 100)}%</td>
                       <td>
-                        <Link className="btn btn-secondary btn-sm" to={`/places/${item.placeId}`} onClick={onClose}>
+                        <Button variant="secondary" small onClick={() => open('place', item.placeId)}>
                           Mở chi tiết
-                        </Link>
+                        </Button>
                       </td>
                     </tr>
                   ))}

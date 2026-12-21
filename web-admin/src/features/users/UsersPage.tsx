@@ -1,27 +1,25 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import type { AdminUserView } from '@contracts/admin';
+import { useModals } from '../../app/modalStack';
 import { useAdmin } from '../../auth/AuthProvider';
 import { PermissionGate } from '../../auth/guards';
 import { formatDateTime, ROLE_LABEL, STATUS_LABEL, STATUS_TONE, useDebounced } from '../../lib/format';
 import { queryKeys, usePagedQuery } from '../../lib/query';
 import { Badge, Button, Card, DataTable, PageHeader, SelectField, TextField, type Column } from '../../ui';
 import { canChangeStatus } from './userActions';
-import { UserQuickView } from './UserQuickView';
 import { UserStatusDialog } from './UserStatusDialog';
 
 const STATUS_OPTIONS = Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label }));
 const ROLE_OPTIONS = Object.entries(ROLE_LABEL).map(([value, label]) => ({ value, label }));
 
-type Modal = { kind: 'view' | 'status'; user: AdminUserView };
-
-// ADM-03 - Danh sach nguoi dung (+ A04/A05 khoa/mo khoa, A06 xem nhanh)
+// ADM-03 - Danh sach nguoi dung (+ A04/A05 khoa/mo khoa). Xem chi tiet = modal `user` (A06 + ADM-04).
 export function UsersPage() {
   const viewer = useAdmin();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [role, setRole] = useState('');
-  const [modal, setModal] = useState<Modal>();
+  const [changing, setChanging] = useState<AdminUserView>();
+  const { open } = useModals();
   const q = useDebounced(search.trim());
   const filters = { q, status, role };
   const list = usePagedQuery<AdminUserView>(queryKeys.users.list(filters), '/admin/users', filters);
@@ -45,15 +43,14 @@ export function UsersPage() {
       key: 'actions', header: '',
       render: u => (
         <div className="row-actions">
-          <Button variant="secondary" small onClick={() => setModal({ kind: 'view', user: u })} aria-label={`Xem nhanh ${u.email}`}>
+          <Button variant="secondary" small onClick={() => open('user', u.id)} aria-label={`Xem ${u.email}`}>
             Xem
           </Button>
-          <Link className="btn btn-secondary btn-sm" to={`/users/${u.id}`} aria-label={`Chi tiết ${u.email}`}>Chi tiết</Link>
           <PermissionGate access={{ module: 'USERS', action: 'UPDATE' }}>
             {canChangeStatus(viewer, u) && (
               <Button
                 variant={u.status === 'SUSPENDED' ? 'secondary' : 'danger'} small
-                onClick={() => setModal({ kind: 'status', user: u })}
+                onClick={() => setChanging(u)}
                 aria-label={`${u.status === 'SUSPENDED' ? 'Mở khóa' : 'Khóa'} ${u.email}`}
               >
                 {u.status === 'SUSPENDED' ? 'Mở khóa' : 'Khóa'}
@@ -80,12 +77,11 @@ export function UsersPage() {
       </Card>
       <DataTable
         query={list} columns={columns} rowKey={u => u.id} page={list.page} onPageChange={list.setPage}
-        caption="Danh sách người dùng"
+        caption="Danh sách người dùng" onRowClick={u => open('user', u.id)}
         emptyTitle={filtered ? 'Không có người dùng phù hợp' : 'Chưa có người dùng'}
         emptyDescription={filtered ? 'Thử đổi từ khóa hoặc bỏ bớt bộ lọc.' : undefined}
       />
-      {modal?.kind === 'view' && <UserQuickView userId={modal.user.id} onClose={() => setModal(undefined)} />}
-      {modal?.kind === 'status' && <UserStatusDialog user={modal.user} onClose={() => setModal(undefined)} />}
+      {changing && <UserStatusDialog user={changing} onClose={() => setChanging(undefined)} />}
     </div>
   );
 }

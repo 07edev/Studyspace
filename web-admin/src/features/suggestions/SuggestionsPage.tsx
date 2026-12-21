@@ -1,16 +1,13 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import type { Suggestion } from '@contracts/places';
+import { useModals } from '../../app/modalStack';
 import { formatDateTime, useDebounced } from '../../lib/format';
-import { queryKeys, useApiQuery, usePagedQuery } from '../../lib/query';
+import { queryKeys, usePagedQuery } from '../../lib/query';
 import {
   Badge,
   Button,
   Card,
   DataTable,
-  ErrorState,
-  LoadingState,
-  Modal,
   PageHeader,
   SelectField,
   TextField,
@@ -18,7 +15,6 @@ import {
 } from '../../ui';
 import {
   PLACE_CATEGORY_LABEL,
-  placeFieldLabel,
   SUGGESTION_STATUS_LABEL,
   SUGGESTION_STATUS_TONE,
   SUGGESTION_TYPE_LABEL,
@@ -34,12 +30,13 @@ const STATUS_OPTIONS = [
   { value: 'REJECTED', label: SUGGESTION_STATUS_LABEL.REJECTED },
 ];
 
-// ADM-13 - Danh sach de xuat dia diem (+ A28 xem nhanh de xuat)
-export function SuggestionsPage() {
+// ADM-13 - Danh sach de xuat dia diem. Xem va duyet = modal `suggestion` (A28 + ADM-14).
+// `embedded`: shown inside a modal (dashboard queue), which already has the title.
+export function SuggestionsPage({ embedded, initialStatus = '' }: { embedded?: boolean; initialStatus?: string }) {
   const [search, setSearch] = useState('');
   const [type, setType] = useState('');
-  const [status, setStatus] = useState('');
-  const [viewId, setViewId] = useState<string>();
+  const [status, setStatus] = useState(initialStatus);
+  const { open } = useModals();
 
   const q = useDebounced(search.trim());
   const filters = { q, type, status };
@@ -81,12 +78,14 @@ export function SuggestionsPage() {
       header: '',
       render: s => (
         <div className="row-actions">
-          <Button variant="secondary" small onClick={() => setViewId(s.id)} aria-label={`Xem nhanh đề xuất ${s.id}`}>
-            Xem
+          <Button
+            variant={s.status === 'PENDING' ? 'primary' : 'secondary'}
+            small
+            onClick={() => open('suggestion', s.id)}
+            aria-label={`Xem đề xuất ${s.id}`}
+          >
+            {s.status === 'PENDING' ? 'Xem & duyệt' : 'Xem'}
           </Button>
-          <Link className="btn btn-primary btn-sm" to={`/place-suggestions/${s.id}`}>
-            {s.status === 'PENDING' ? 'Xem & duyệt' : 'Chi tiết'}
-          </Link>
         </div>
       ),
     },
@@ -94,10 +93,12 @@ export function SuggestionsPage() {
 
   return (
     <div className="page">
-      <PageHeader
-        title="Đề xuất địa điểm"
-        description="Tiếp nhận, đối chiếu và phê duyệt các đề xuất thêm mới hoặc chỉnh sửa thông tin địa điểm từ người dùng."
-      />
+      {!embedded && (
+        <PageHeader
+          title="Đề xuất địa điểm"
+          description="Tiếp nhận, đối chiếu và phê duyệt các đề xuất thêm mới hoặc chỉnh sửa thông tin địa điểm từ người dùng."
+        />
+      )}
 
       <Card>
         <div className="toolbar" role="search">
@@ -125,60 +126,10 @@ export function SuggestionsPage() {
         page={list.page}
         onPageChange={list.setPage}
         caption="Danh sách đề xuất địa điểm"
+        onRowClick={s => open('suggestion', s.id)}
         emptyTitle={filtered ? 'Không có đề xuất phù hợp' : 'Chưa có đề xuất nào'}
         emptyDescription={filtered ? 'Thử bỏ bớt bộ lọc để xem toàn bộ danh sách.' : undefined}
       />
-
-      {/* A28 - Xem nhanh de xuat */}
-      {viewId && <SuggestionQuickViewModal suggestionId={viewId} onClose={() => setViewId(undefined)} />}
     </div>
-  );
-}
-
-function SuggestionQuickViewModal({ suggestionId, onClose }: { suggestionId: string; onClose: () => void }) {
-  const query = useApiQuery<Suggestion>(
-    queryKeys.suggestions.detail(suggestionId),
-    `/admin/place-suggestions/${suggestionId}`,
-  );
-  const s = query.data;
-  return (
-    <Modal title="Xem nhanh đề xuất" size="L" onClose={onClose}>
-      {query.isPending && <LoadingState />}
-      {query.error && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
-      {s && (
-        <>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Badge tone="info">{SUGGESTION_TYPE_LABEL[s.type]}</Badge>
-            <Badge tone={SUGGESTION_STATUS_TONE[s.status]}>{SUGGESTION_STATUS_LABEL[s.status]}</Badge>
-          </div>
-          <dl className="facts">
-            <dt>Địa điểm</dt>
-            <dd><strong>{s.proposedPlace?.name ?? s.placeName ?? s.placeId ?? '—'}</strong></dd>
-            <dt>Người gửi</dt>
-            <dd>{s.submittedBy.displayName}</dd>
-            <dt>Ngày gửi</dt>
-            <dd>{formatDateTime(s.createdAt)}</dd>
-            {s.rejectionReason && (
-              <>
-                <dt>Lý do từ chối</dt>
-                <dd>{s.rejectionReason}</dd>
-              </>
-            )}
-            {s.type === 'UPDATE' && s.changes && (
-              <>
-                <dt>Trường sửa</dt>
-                <dd>{s.changes.map(c => placeFieldLabel(c.fieldPath)).join(', ')}</dd>
-              </>
-            )}
-          </dl>
-          <div className="modal-actions">
-            <Button variant="ghost" onClick={onClose}>Đóng</Button>
-            <Link className="btn" to={`/place-suggestions/${s.id}`} onClick={onClose}>
-              Mở trang chi tiết & duyệt
-            </Link>
-          </div>
-        </>
-      )}
-    </Modal>
   );
 }
