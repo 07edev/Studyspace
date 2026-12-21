@@ -1,10 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { Page } from '@contracts/api';
 import type {
   AttributeValue,
   GeocodedLocation,
+  ImageRef,
   OpeningDay,
   Place,
   PlaceCandidate,
@@ -16,8 +16,9 @@ import type {
   QuietLevel,
   StudySuitability,
   TaxonomyItem,
+  UploadedPlaceImage,
 } from '@contracts/places';
-import { ForbiddenPage, PermissionGate } from '../../auth/guards';
+import { useModals } from '../../app/modalStack';
 import { api } from '../../lib/api';
 import { queryKeys, useApiQuery } from '../../lib/query';
 import {
@@ -27,17 +28,16 @@ import {
   ErrorState,
   LoadingState,
   Modal,
-  PageHeader,
+  ModalCancel,
   SelectField,
   TextArea,
   TextField,
-  useConfirm,
   useSubmit,
   useToast,
 } from '../../ui';
 import { AttributeEditorModal } from './components/AttributeEditor';
 import { DuplicateCheckModal } from './components/DuplicateCheckModal';
-import { ImageManagerModal } from './components/ImageManagerModal';
+import { ImageManagerModal, PlaceImagesEditor } from './components/ImageManagerModal';
 import { MapPicker } from './components/MapPicker';
 import { OpeningHoursModal } from './components/OpeningHoursEditor';
 import {
@@ -96,20 +96,20 @@ function initialForm(
     category: candidate?.category ?? 'CAFE',
     description: '',
     line1: candidate?.addressText ?? '',
-    provinceCode: initialProvinceCode || '79',
-    wardCode: initialWardCode || '',
+    provinceCode: initialProvinceCode || candidate?.provinceCode || '79',
+    wardCode: initialWardCode || candidate?.wardCode || '',
     displayText: candidate?.addressText ?? '',
     lat: String(candidate?.location.lat ?? DEFAULT_LAT),
     lng: String(candidate?.location.lng ?? DEFAULT_LNG),
-    phone: '',
-    website: '',
+    phone: candidate?.phone ?? '',
+    website: candidate?.website ?? '',
     minVnd: '',
     maxVnd: '',
     priceNote: '',
-    amenities: [],
+    amenities: candidate?.amenities ? [...candidate.amenities] : [],
     quietLevel: 'UNKNOWN',
     studySuitability: 'UNKNOWN',
-    hours: defaultOpeningHours(),
+    hours: candidate?.hours && candidate.hours.length > 0 ? candidate.hours : defaultOpeningHours(),
     attributes: [],
     imageFileIds: [],
     coverFileId: undefined,
@@ -154,34 +154,21 @@ function formFromPlace(p: Place): FormState {
 type SubModal = 'duplicate' | 'map' | 'hours' | 'attributes' | 'images' | 'preview';
 
 // ADM-09 - Tao / Chinh sua dia diem (+ A15, A18, A19, A20, A21, A22, A23)
-export function PlaceFormPage() {
-  const { placeId } = useParams();
+export function PlaceFormModal({ placeId, onClose }: { placeId?: string; onClose: () => void }) {
   const isEdit = Boolean(placeId);
-  return (
-    <PermissionGate
-      access={{ module: 'PLACES', action: isEdit ? 'UPDATE' : 'CREATE' }}
-      fallback={<ForbiddenPage />}
-    >
-      <PlaceFormInner placeId={placeId} />
-    </PermissionGate>
-  );
-}
-
-function PlaceFormInner({ placeId }: { placeId?: string }) {
-  const isEdit = Boolean(placeId);
-  const navigate = useNavigate();
-  const location = useLocation();
-  const confirm = useConfirm();
+  const formId = useId();
+  const { state, replaceAll } = useModals();
   const toast = useToast();
   const queryClient = useQueryClient();
   const submit = useSubmit();
 
-  const navState = location.state as {
+  // Read once: opening another modal on top changes the history entry, not this form.
+  const [navState] = useState(() => state as {
     candidate?: PlaceCandidate;
     provinceCode?: string;
     wardCode?: string;
-  } | null;
-  const candidate = navState?.candidate;
+  } | null);
+  const candidate = isEdit ? undefined : navState?.candidate;
   const existingQuery = useApiQuery<Place>(
     queryKeys.places.detail(placeId ?? ''),
     `/admin/places/${placeId ?? ''}`,
@@ -199,6 +186,35 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
   const [localError, setLocalError] = useState<string>();
   const [geoPending, setGeoPending] = useState<'reverse' | 'forward'>();
   const [geoNotice, setGeoNotice] = useState<string>();
+  const [uploadedCatalog, setUploadedCatalog] = useState<Record<string, ImageRef>>({});
+
+  const mergeUploadedImages = (uploaded?: UploadedPlaceImage[]) => {
+    if (!uploaded || uploaded.length === 0) return;
+    setUploadedCatalog(prev => {
+      const next = { ...prev };
+      for (const item of uploaded) {
+        next[item.fileId] = {
+          fileId: item.fileId,
+          url: item.url,
+          alt: item.alt ?? item.originalName,
+          sortOrder: 0,
+          isCover: false,
+        };
+      }
+      return next;
+    });
+  };
+
+  const knownImages = useMemo<ImageRef[]>(() => {
+    const map = new Map<string, ImageRef>();
+    for (const img of existingQuery.data?.images ?? []) {
+      map.set(img.fileId, img);
+    }
+    for (const [id, img] of Object.entries(uploadedCatalog)) {
+      map.set(id, img);
+    }
+    return Array.from(map.values());
+  }, [existingQuery.data?.images, uploadedCatalog]);
 
   // Auto-resolve accurate street/province/ward from coordinates when arriving from ADM-08 candidate import.
   useEffect(() => {
@@ -267,32 +283,18 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
     [existingQuery.data],
   );
 
-  if (isEdit && existingQuery.isPending) return <LoadingState />;
-  if (isEdit && (existingQuery.error || !existingQuery.data)) {
+  if (isEdit && !existingQuery.data) {
     return (
-      <div className="page">
-        <Button variant="ghost" onClick={() => navigate('/places')}>← Danh sách địa điểm</Button>
-        <ErrorState error={existingQuery.error} onRetry={() => void existingQuery.refetch()} />
-      </div>
+      <Modal title="Chỉnh sửa địa điểm" size="XL" onClose={onClose}>
+        {existingQuery.isPending
+          ? <LoadingState />
+          : <ErrorState error={existingQuery.error} onRetry={() => void existingQuery.refetch()} />}
+      </Modal>
     );
   }
 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm(prev => ({ ...prev, [key]: value }));
-  };
-
-  const leave = async (to: string) => {
-    if (
-      !isDirty ||
-      (await confirm({
-        title: 'Rời khỏi form?',
-        message: 'Thay đổi chưa lưu sẽ bị mất.',
-        confirmLabel: 'Rời đi',
-        destructive: true,
-      }))
-    ) {
-      navigate(to);
-    }
   };
 
   const parsedLat = Number(form.lat);
@@ -493,9 +495,9 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
         queryClient.invalidateQueries({ queryKey: queryKeys.stats.all }),
       ]);
       toast(isEdit ? 'Đã lưu cập nhật địa điểm.' : 'Đã tạo địa điểm mới.');
-      setBaseline(form);
-      setSubModal(undefined);
-      navigate(`/places/${saved.id}`);
+      // Editing goes back to whatever was underneath; a new place is shown right away.
+      if (isEdit) onClose();
+      else replaceAll('place', saved.id);
     }
   };
 
@@ -504,26 +506,27 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
   const amenityItems = amenitiesQuery.data?.items ?? [];
 
   const lockHint = (path: string) =>
-    lockedPaths.has(path) ? 'Trường này đang bị khóa — mở khóa tại trang Chi tiết trước khi sửa.' : undefined;
+    lockedPaths.has(path) ? 'Trường này đang bị khóa — mở khóa ở tab Xác minh & khóa trường trước khi sửa.' : undefined;
 
   return (
-    <div className="page">
-      <div>
-        <Button variant="ghost" small onClick={() => void leave(isEdit ? `/places/${placeId}` : '/places')}>
-          ← {isEdit ? 'Quay lại chi tiết địa điểm' : 'Danh sách địa điểm'}
-        </Button>
-      </div>
-
-      <PageHeader
-        title={isEdit ? `Chỉnh sửa: ${existingQuery.data?.name ?? ''}` : 'Tạo địa điểm mới'}
-        description={
-          candidate
-            ? `Đang điền sẵn từ nguồn ${PLACE_ORIGIN_LABEL[candidate.provider]}. Kiểm tra thông tin trước khi lưu.`
-            : isEdit
-              ? `Phiên bản hiện tại: v${existingQuery.data?.version ?? 1}.`
-              : 'Nhập thông tin chi tiết cho địa điểm học tập.'
-        }
-        actions={
+    <Modal
+      title={isEdit ? `Chỉnh sửa: ${existingQuery.data?.name ?? ''}` : 'Tạo địa điểm mới'}
+      description={
+        candidate
+          ? `Đang điền sẵn từ nguồn ${PLACE_ORIGIN_LABEL[candidate.provider]}. Kiểm tra thông tin trước khi lưu.`
+          : isEdit
+            ? `Phiên bản hiện tại: v${existingQuery.data?.version ?? 1}.`
+            : 'Nhập thông tin chi tiết cho địa điểm học tập.'
+      }
+      size="XL"
+      dirty={isDirty}
+      onClose={onClose}
+      footer={
+        <>
+          {(localError || submit.message) && (
+            <div className="form-error" role="alert">{localError ?? submit.message}</div>
+          )}
+          <ModalCancel />
           <Button
             variant="secondary"
             disabled={!coordsValid || form.name.trim().length < 2}
@@ -531,9 +534,10 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
           >
             Kiểm tra trùng
           </Button>
-        }
-      />
-
+          <Button type="submit" form={formId} loading={submit.pending}>Xem trước & lưu</Button>
+        </>
+      }
+    >
       {submit.error?.code === 'VERSION_CONFLICT' && (
         <div className="banner-danger" role="alert">
           Địa điểm đã được quản trị viên khác cập nhật trước đó.{' '}
@@ -551,7 +555,7 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
         </div>
       )}
 
-      <form className="form" onSubmit={openPreview} noValidate>
+      <form id={formId} className="form" onSubmit={openPreview} noValidate>
         <Card className="form">
           <h2>Thông tin cơ bản</h2>
           <div className="form-grid">
@@ -771,16 +775,36 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
         </Card>
 
         <Card className="form">
-          <h2>Giờ mở cửa, thuộc tính mở rộng & hình ảnh</h2>
+          <div className="section-head">
+            <h2>Hình ảnh không gian ({form.imageFileIds.length})</h2>
+            <Button variant="ghost" small disabled={lockedPaths.has('images')} onClick={() => setSubModal('images')}>
+              Mở trình quản lý ảnh
+            </Button>
+          </div>
+          <PlaceImagesEditor
+            images={knownImages}
+            imageFileIds={form.imageFileIds}
+            coverFileId={form.coverFileId}
+            disabled={lockedPaths.has('images')}
+            hint={lockHint('images')}
+            onUploaded={items => {
+              mergeUploadedImages(items);
+              toast(`Đã tải lên ${items.length} ảnh không gian.`);
+            }}
+            onChange={({ imageFileIds, coverFileId }) => {
+              setForm(prev => ({ ...prev, imageFileIds, coverFileId }));
+            }}
+          />
+        </Card>
+
+        <Card className="form">
+          <h2>Giờ mở cửa & thuộc tính mở rộng</h2>
           <div className="toolbar">
             <Button variant="secondary" disabled={lockedPaths.has('hours')} onClick={() => setSubModal('hours')}>
               Giờ mở cửa ({summarizeHours(form.hours)})
             </Button>
             <Button variant="secondary" disabled={lockedPaths.has('attributes')} onClick={() => setSubModal('attributes')}>
               Thuộc tính mở rộng ({form.attributes.length})
-            </Button>
-            <Button variant="secondary" disabled={lockedPaths.has('images')} onClick={() => setSubModal('images')}>
-              Quản lý ảnh ({form.imageFileIds.length})
             </Button>
           </div>
           {!isEdit && form.duplicateOverrideReason && (
@@ -790,18 +814,6 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
           )}
         </Card>
 
-        {(localError || submit.message) && (
-          <div className="form-error" role="alert">{localError ?? submit.message}</div>
-        )}
-
-        <div className="modal-actions">
-          <Button variant="ghost" onClick={() => void leave(isEdit ? `/places/${placeId}` : '/places')}>
-            Hủy
-          </Button>
-          <Button type="submit" loading={submit.pending}>
-            Xem trước & lưu
-          </Button>
-        </div>
       </form>
 
       {/* A15 - Kiem tra trung */}
@@ -886,12 +898,12 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
       {/* A21 - Quan ly anh */}
       {subModal === 'images' && (
         <ImageManagerModal
-          images={existingQuery.data?.images ?? []}
+          images={knownImages}
           imageFileIds={form.imageFileIds}
           coverFileId={form.coverFileId}
-          onSave={({ imageFileIds, coverFileId }) => {
-            update('imageFileIds', imageFileIds);
-            update('coverFileId', coverFileId);
+          onSave={({ imageFileIds, coverFileId, uploadedImages }) => {
+            mergeUploadedImages(uploadedImages);
+            setForm(prev => ({ ...prev, imageFileIds, coverFileId }));
           }}
           onClose={() => setSubModal(undefined)}
         />
@@ -926,7 +938,19 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
             <dt>Tiện ích</dt>
             <dd>{form.amenities.length > 0 ? form.amenities.join(', ') : '—'}</dd>
             <dt>Thuộc tính / Ảnh</dt>
-            <dd>{form.attributes.length} thuộc tính · {form.imageFileIds.length} ảnh</dd>
+            <dd>
+              <div>{form.attributes.length} thuộc tính · {form.imageFileIds.length} ảnh</div>
+              {form.imageFileIds.length > 0 && (
+                <div className="preview-thumbs" style={{ marginTop: 8 }}>
+                  {form.imageFileIds.map((id, idx) => {
+                    const img = knownImages.find(x => x.fileId === id);
+                    return img?.url ? (
+                      <img key={id} src={img.url} alt={img.alt ?? `Ảnh ${idx + 1}`} />
+                    ) : null;
+                  })}
+                </div>
+              )}
+            </dd>
           </dl>
 
           {!isEdit && submit.error?.code === 'DUPLICATE_PLACE_DETECTED' && (
@@ -952,6 +976,6 @@ function PlaceFormInner({ placeId }: { placeId?: string }) {
           </div>
         </Modal>
       )}
-    </div>
+    </Modal>
   );
 }

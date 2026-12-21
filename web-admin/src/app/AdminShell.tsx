@@ -1,12 +1,14 @@
 import { LogOut } from 'lucide-react';
+import logoMark from '../assets/logo-mark.png';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { can } from '../auth/permissions';
 import { Badge, Button, useConfirm, useToast } from '../ui';
+import { ModalHost } from './ModalHost';
 import { adminPages } from './registry';
 
-// Menu = registry entries the signed-in admin may open, grouped. No drawer: on narrow screens the
-// menu becomes a scrolling bar at the top.
+// Menu = registry entries the signed-in admin may open, grouped, with the account at the bottom. No
+// drawer: on narrow screens the menu becomes a scrolling bar at the top.
 export function AdminShell() {
   const { user, logout } = useAuth();
   const confirm = useConfirm();
@@ -25,7 +27,7 @@ export function AdminShell() {
     <div className="shell">
       <aside className="shell-side">
         <div className="brand">
-          <span className="brand-mark" aria-hidden>S</span>
+          <img className="brand-mark" src={logoMark} alt="" />
           <span>StudySpace</span>
         </div>
         <nav className="nav" aria-label="Menu quản trị">
@@ -43,22 +45,21 @@ export function AdminShell() {
             </div>
           ))}
         </nav>
-      </aside>
-      <header className="shell-top">
-        <div className="who">
-          <strong>{user?.profile.displayName ?? user?.email}</strong>
-          <span className="muted">{user?.email}</span>
+        <div className="account">
+          <div className="who">
+            <strong>{user?.profile.displayName ?? user?.email}</strong>
+            <span title={user?.email}>{user?.email}</span>
+          </div>
+          <Badge tone="accent">{user?.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Admin'}</Badge>
+          <Button variant="ghost" small onClick={onLogout}>
+            <LogOut size={16} aria-hidden /> Đăng xuất
+          </Button>
         </div>
-        <Badge tone={user?.role === 'SUPER_ADMIN' ? 'success' : 'info'}>
-          {user?.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Admin'}
-        </Badge>
-        <Button variant="secondary" small onClick={onLogout}>
-          <LogOut size={16} aria-hidden /> Đăng xuất
-        </Button>
-      </header>
+      </aside>
       <main className="shell-main" id="main">
         <Outlet />
       </main>
+      <ModalHost />
     </div>
   );
 }

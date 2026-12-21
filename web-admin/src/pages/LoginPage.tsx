@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import logoMark from '../assets/logo-mark.png';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { Button, Card, Spinner, TextField, useSubmit } from '../ui';
@@ -43,7 +44,7 @@ export function LoginPage() {
     <div className="center-screen">
       <Card className="auth-card">
         <div className="brand">
-          <span className="brand-mark" aria-hidden>S</span>
+          <img className="brand-mark" src={logoMark} alt="" />
           <span>StudySpace Admin</span>
         </div>
         <div>

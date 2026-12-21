@@ -23,8 +23,11 @@ import {
   Card,
   Chip,
   ErrorState,
+  FormError,
   LoadingState,
+  ModalTopBar,
   PagedList,
+  SelectableRow,
   SelectField,
   TextField,
   useToast,
@@ -250,11 +253,7 @@ export function CreateSuggestionModal() {
           </AppText>
           {description.trim() ? <AppText muted>{description.trim()}</AppText> : null}
         </Card>
-        {submit.message ? (
-          <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-            {submit.message}
-          </AppText>
-        ) : null}
+        <FormError>{submit.message}</FormError>
         <Button title="Xác nhận gửi đề xuất" loading={submit.pending} onPress={confirmSubmit} />
         <Button variant="ghost" title="Quay lại chỉnh sửa" onPress={() => setStep('form')} />
       </View>
@@ -328,11 +327,7 @@ export function CreateSuggestionModal() {
         placeholder="Điểm nổi bật về Wi-Fi, ổ cắm, bàn ghế…"
       />
 
-      {localError || dupSubmit.message ? (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-          {localError ?? dupSubmit.message}
-        </AppText>
-      ) : null}
+      <FormError>{localError ?? dupSubmit.message}</FormError>
 
       <Button
         title="Tiếp tục (Kiểm tra trùng)"
@@ -436,27 +431,20 @@ export function UpdateSuggestionModal({ place }: { place: Place }) {
           const locked = lockedPaths.has(field.path) || lockedPaths.has(field.path.split('.')[0]);
           const active = selectedPaths.includes(field.path);
           return (
-            <Pressable
+            <SelectableRow
               key={field.path}
-              accessibilityRole="checkbox"
-              accessibilityLabel={field.label}
-              accessibilityState={{ checked: active, disabled: locked }}
+              role="checkbox"
+              label={field.label}
+              description={
+                locked
+                  ? 'Đã được quản trị viên khóa chỉnh sửa'
+                  : `Hiện tại: ${currentFieldValue(place, field.path) || '(trống)'}`
+              }
+              selected={active}
               disabled={locked}
-              style={[styles.fieldRow, active && styles.fieldRowActive, locked && styles.fieldRowLocked]}
+              trailing={locked ? <Lock size={18} color={colors.muted} /> : undefined}
               onPress={() => togglePath(field.path)}
-            >
-              <View style={styles.grow}>
-                <AppText variant="label">{field.label}</AppText>
-                <AppText variant="caption" muted>
-                  {locked ? 'Đã được quản trị viên khóa chỉnh sửa' : `Hiện tại: ${currentFieldValue(place, field.path) || '(trống)'}`}
-                </AppText>
-              </View>
-              {locked ? (
-                <Lock size={18} color={colors.muted} />
-              ) : active ? (
-                <Check size={18} color={colors.primary} />
-              ) : null}
-            </Pressable>
+            />
           );
         })}
         <Button
@@ -485,11 +473,7 @@ export function UpdateSuggestionModal({ place }: { place: Place }) {
             </Card>
           );
         })}
-        {submit.message ? (
-          <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-            {submit.message}
-          </AppText>
-        ) : null}
+        <FormError>{submit.message}</FormError>
         <Button title="Xác nhận gửi gợi ý" loading={submit.pending} onPress={onSubmit} />
         <Button variant="ghost" title="Quay lại sửa" onPress={() => setStep('edit')} />
       </View>
@@ -520,11 +504,7 @@ export function UpdateSuggestionModal({ place }: { place: Place }) {
           </Card>
         );
       })}
-      {localError ? (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-          {localError}
-        </AppText>
-      ) : null}
+      <FormError>{localError}</FormError>
       <Button title="Xem trước & xác nhận" onPress={goConfirm} />
       <Button variant="ghost" title="← Chọn lại trường" onPress={() => setStep('pick')} />
     </View>
@@ -543,9 +523,9 @@ export function MySuggestionsModal() {
 
   return (
     <View style={styles.root}>
-      <View style={styles.topBar}>
+      <ModalTopBar>
         <Button title="+ Đề xuất địa điểm mới" onPress={() => open({ name: 'suggestion-create' })} />
-      </View>
+      </ModalTopBar>
       <PagedList
         query={query}
         keyExtractor={item => item.id}
@@ -667,13 +647,6 @@ export function SuggestionDetailModal({ suggestionId }: { suggestionId: string }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  topBar: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
   section: { gap: 14 },
   infoCard: { gap: 8 },
   dupCard: { gap: 8, backgroundColor: colors.primarySoft },
@@ -681,18 +654,6 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   grow: { flex: 1 },
-  fieldRow: {
-    padding: 14,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  fieldRowActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  fieldRowLocked: { opacity: 0.55 },
   textarea: { minHeight: 100 },
   error: { color: colors.error },
 });

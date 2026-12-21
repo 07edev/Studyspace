@@ -12,6 +12,8 @@ import {
   Button,
   Card,
   Chip,
+  FormError,
+  ModalTopBar,
   PagedList,
   TextField,
   useConfirm,
@@ -97,7 +99,7 @@ export function PlaceReviewsModal({
 
   return (
     <View style={styles.root}>
-      <View style={styles.topBar}>
+      <ModalTopBar>
         <View style={styles.rowBetween}>
           <View style={styles.chips}>
             <Chip
@@ -134,7 +136,7 @@ export function PlaceReviewsModal({
           />
           <Button title="Viết đánh giá" onPress={openWrite} />
         </View>
-      </View>
+      </ModalTopBar>
 
       <PagedList
         query={activeQuery}
@@ -283,11 +285,7 @@ export function ReviewFormModal({
         error={localError ?? submit.fields.content ?? submit.fields.rating}
       />
 
-      {submit.message ? (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-          {submit.message}
-        </AppText>
-      ) : null}
+      <FormError>{submit.message}</FormError>
 
       <Button
         title={existing ? 'Lưu thay đổi' : 'Gửi đánh giá'}
@@ -308,14 +306,6 @@ export function ReviewFormModal({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  topBar: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 10,
-    gap: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   reviewCard: { gap: 8 },
@@ -337,5 +327,4 @@ const styles = StyleSheet.create({
   },
   starBtnActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   textarea: { minHeight: 120 },
-  error: { color: colors.error },
 });

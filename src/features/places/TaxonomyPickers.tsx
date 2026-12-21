@@ -6,7 +6,16 @@ import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
 import type { TaxonomyItem } from '../../shared/contracts/places';
 import { queryKeys, usePagedQuery } from '../../shared/query';
 import { colors, radii } from '../../shared/theme/tokens';
-import { AppText, Button, PagedList, TextField, useToast } from '../../shared/ui';
+import {
+  AppText,
+  Button,
+  FormError,
+  ModalTopBar,
+  PagedList,
+  SelectableRow,
+  TextField,
+  useToast,
+} from '../../shared/ui';
 import { useSubmit } from '../auth/formHooks';
 import { profileApi } from '../profile/profileApi';
 import { useExplore } from './ExploreContext';
@@ -70,7 +79,7 @@ export function UniversityMajorPickerModal({ returnToProfile = true }: { returnT
 
   return (
     <View style={styles.root}>
-      <View style={styles.topBar}>
+      <ModalTopBar>
         <TextField
           label={step === 'university' ? 'Tìm trường đại học / cao đẳng' : `Tìm ngành tại ${selectedUni?.name ?? ''}`}
           value={search}
@@ -92,7 +101,7 @@ export function UniversityMajorPickerModal({ returnToProfile = true }: { returnT
             />
           </View>
         )}
-      </View>
+      </ModalTopBar>
 
       <PagedList
         query={currentQuery}
@@ -104,10 +113,11 @@ export function UniversityMajorPickerModal({ returnToProfile = true }: { returnT
               ? (selectedUni?.id ?? user?.profile.universityId) === item.id
               : (selectedMajor?.id ?? user?.profile.majorId) === item.id;
           return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={item.name}
-              style={[styles.itemRow, active && styles.itemRowActive]}
+            <SelectableRow
+              label={item.name}
+              description={item.code}
+              selected={active}
+              trailing={active ? undefined : <ChevronRight size={18} color={colors.muted} />}
               onPress={() => {
                 if (step === 'university') {
                   setSelectedUni(item);
@@ -118,21 +128,13 @@ export function UniversityMajorPickerModal({ returnToProfile = true }: { returnT
                   setSelectedMajor(item);
                 }
               }}
-            >
-              <View style={styles.grow}>
-                <AppText variant="label">{item.name}</AppText>
-                <AppText variant="caption" muted>{item.code}</AppText>
-              </View>
-              {active ? <Check size={18} color={colors.primary} /> : <ChevronRight size={18} color={colors.muted} />}
-            </Pressable>
+            />
           );
         }}
       />
 
       <View style={styles.footer}>
-        {submit.message ? (
-          <AppText variant="caption" style={styles.error}>{submit.message}</AppText>
-        ) : null}
+        <FormError>{submit.message}</FormError>
         <View style={styles.actions}>
           <Button variant="ghost" title="Quay lại" onPress={finish} />
           <Button
@@ -201,15 +203,15 @@ export function SubjectsPickerModal({ returnToProfile = true }: { returnToProfil
 
   return (
     <View style={styles.root}>
-      <View style={styles.topBar}>
+      <ModalTopBar>
         <TextField
           label={`Tìm môn học (${selectedIds.length}/${MAX_SUBJECTS})`}
           value={search}
           onChangeText={setSearch}
           placeholder="vd: Giải tích, Cấu trúc dữ liệu, IELTS…"
         />
-        {limitMsg ? <AppText variant="caption" style={styles.error}>{limitMsg}</AppText> : null}
-      </View>
+        <FormError>{limitMsg}</FormError>
+      </ModalTopBar>
 
       <PagedList
         query={query}
@@ -218,27 +220,18 @@ export function SubjectsPickerModal({ returnToProfile = true }: { returnToProfil
         renderItem={item => {
           const active = selectedIds.includes(item.id);
           return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={item.name}
-              accessibilityState={{ selected: active }}
-              style={[styles.itemRow, active && styles.itemRowActive]}
+            <SelectableRow
+              label={item.name}
+              description={item.code}
+              selected={active}
               onPress={() => toggle(item.id)}
-            >
-              <View style={styles.grow}>
-                <AppText variant="label">{item.name}</AppText>
-                <AppText variant="caption" muted>{item.code}</AppText>
-              </View>
-              {active && <Check size={18} color={colors.primary} />}
-            </Pressable>
+            />
           );
         }}
       />
 
       <View style={styles.footer}>
-        {submit.message ? (
-          <AppText variant="caption" style={styles.error}>{submit.message}</AppText>
-        ) : null}
+        <FormError>{submit.message}</FormError>
         <View style={styles.actions}>
           <Button variant="ghost" title="Quay lại" onPress={finish} />
           <Button
@@ -296,7 +289,7 @@ export function LocationPickerModal() {
 
   return (
     <View style={styles.root}>
-      <View style={styles.topBar}>
+      <ModalTopBar>
         <View style={styles.rowBetween}>
           <AppText variant="caption" muted style={styles.grow}>
             {step === 'province'
@@ -321,7 +314,7 @@ export function LocationPickerModal() {
             <Button variant="secondary" title={`Toàn ${pickedProvince?.name ?? ''}`} onPress={applyProvinceOnly} />
           </View>
         )}
-      </View>
+      </ModalTopBar>
 
       <PagedList
         query={step === 'province' ? provincesQuery : wardsQuery}
@@ -333,10 +326,10 @@ export function LocationPickerModal() {
               ? location.provinceCode === item.code
               : location.wardCode === item.code;
           return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={item.name}
-              style={[styles.itemRow, active && styles.itemRowActive]}
+            <SelectableRow
+              label={item.name}
+              selected={active}
+              trailing={active ? undefined : <ChevronRight size={18} color={colors.muted} />}
               onPress={() => {
                 if (step === 'province') {
                   setPickedProvince(item);
@@ -353,10 +346,7 @@ export function LocationPickerModal() {
                   close();
                 }
               }}
-            >
-              <AppText variant="label" style={styles.grow}>{item.name}</AppText>
-              {active ? <Check size={18} color={colors.primary} /> : <ChevronRight size={18} color={colors.muted} />}
-            </Pressable>
+            />
           );
         }}
       />
@@ -366,29 +356,8 @@ export function LocationPickerModal() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  topBar: {
-    paddingHorizontal: 24,
-    paddingTop: 14,
-    paddingBottom: 8,
-    gap: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   grow: { flex: 1 },
-  itemRow: {
-    minHeight: 54,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  itemRowActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   footer: {
     padding: 16,
     gap: 8,
@@ -397,5 +366,4 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' },
-  error: { color: colors.error },
 });

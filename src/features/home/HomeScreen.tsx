@@ -7,7 +7,6 @@ import {
   Bell,
   BookOpen,
   Compass,
-  MapPin,
   PlusCircle,
   Search,
   Users,
@@ -22,6 +21,7 @@ import { queryKeys, useApiQuery, withQuery } from '../../shared/query';
 import { colors } from '../../shared/theme/tokens';
 import { AppText, Button, Card, Chip, ErrorState, LoadingState, Screen } from '../../shared/ui';
 import { Brand } from '../../shared/ui/Brand';
+import { LocationButton } from '../places/components/LocationButton';
 import { PlaceCard } from '../places/components/PlaceCard';
 import { useExplore } from '../places/ExploreContext';
 import { StudyIllustration } from '../welcome/StudyIllustration';
@@ -121,19 +121,7 @@ export function HomeScreen() {
       </View>
 
       <View style={styles.heading}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Chọn khu vực"
-          style={styles.locationPill}
-          onPress={() => open({ name: 'location-picker' })}
-        >
-          <MapPin size={15} color={colors.primary} />
-          <AppText variant="caption" style={styles.kicker}>
-            {location.wardName
-              ? `${location.wardName}, ${location.provinceName}`
-              : location.provinceName ?? 'CHỌN KHU VỰC HỌC TẬP'}
-          </AppText>
-        </Pressable>
+        <LocationButton placeholder="CHỌN KHU VỰC HỌC TẬP" />
         <AppText variant="title">Một góc học,{'\n'}nhiều cảm hứng.</AppText>
       </View>
 
@@ -246,13 +234,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   heading: { gap: 9 },
-  locationPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    alignSelf: 'flex-start',
-  },
-  kicker: { color: colors.primary, fontWeight: '600', letterSpacing: 0.5 },
   search: {
     minHeight: 56,
     padding: 16,

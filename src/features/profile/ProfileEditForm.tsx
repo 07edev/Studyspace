@@ -4,7 +4,7 @@ import { useModal } from '../../navigation/ModalCoordinator';
 import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
 import type { ProfilePatch } from '../../shared/contracts/auth';
 import { colors } from '../../shared/theme/tokens';
-import { AppText, Button, Card, TextField, useToast } from '../../shared/ui';
+import { AppText, Button, Card, FormError, TextField, useToast } from '../../shared/ui';
 import { EMAIL_PATTERN, useDirtyGuard, useSubmit } from '../auth/formHooks';
 import { profileApi } from './profileApi';
 
@@ -180,11 +180,7 @@ export function ProfileEditForm({ mode = 'edit' }: { mode?: 'edit' | 'complete' 
           Ảnh đại diện sẽ mở khi dịch vụ tải ảnh (TV3) sẵn sàng.
         </AppText>
       </Card>
-      {submit.message && (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-          {submit.message}
-        </AppText>
-      )}
+      <FormError>{submit.message}</FormError>
       <Button title="Lưu hồ sơ" onPress={onSave} loading={submit.pending} />
       {mode === 'complete' ? (
         <Button
@@ -212,11 +208,7 @@ export function ProfileEditForm({ mode = 'edit' }: { mode?: 'edit' | 'complete' 
             hint="Chúng tôi sẽ gửi mã xác minh tới email mới trước khi đổi."
             error={local.newEmail ?? contact.fields.newValue}
           />
-          {contact.message && (
-            <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-              {contact.message}
-            </AppText>
-          )}
+          <FormError>{contact.message}</FormError>
           <Button
             variant="secondary"
             title="Gửi mã xác minh"
@@ -235,5 +227,4 @@ const styles = StyleSheet.create({
   pending: { backgroundColor: colors.primarySoft, gap: 8 },
   taxonomyActions: { gap: 8 },
   section: { gap: 12, marginTop: 8 },
-  error: { color: colors.error },
 });
