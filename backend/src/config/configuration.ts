@@ -22,6 +22,23 @@ export type PlaceProvidersConfig = {
   providerCacheTtlMs?: number;
 };
 
+export type FileStorageConfig = {
+  s3Bucket?: string;
+  s3Region: string;
+  s3Endpoint?: string;
+  s3ForcePathStyle: boolean;
+  s3AccessKeyId?: string;
+  s3SecretAccessKey?: string;
+  uploadUrlTtlSeconds: number;
+  accessUrlTtlSeconds: number;
+  dailyQuotaBytes: number;
+  clamAvHost?: string;
+  clamAvPort: number;
+  clamAvTimeoutMs: number;
+  // Development only: where LocalFileStorage keeps files (default <cwd>/.uploads).
+  localDir?: string;
+};
+
 export type AppConfig = {
   nodeEnv: string;
   port: number;
@@ -101,6 +118,31 @@ export function loadConfig(
       apiUrl: brevoApiUrl,
       timeoutMs: brevoTimeoutMs,
     };
+  }
+  const s3AccessKeyId = env.FILE_S3_ACCESS_KEY_ID || undefined;
+  const s3SecretAccessKey = env.FILE_S3_SECRET_ACCESS_KEY || undefined;
+  if (Boolean(s3AccessKeyId) !== Boolean(s3SecretAccessKey)) {
+    throw new Error('FILE_S3_ACCESS_KEY_ID and FILE_S3_SECRET_ACCESS_KEY must be configured together');
+  }
+  const files: FileStorageConfig = {
+    s3Bucket: env.FILE_S3_BUCKET || undefined,
+    s3Region: env.FILE_S3_REGION || 'us-east-1',
+    s3Endpoint: env.FILE_S3_ENDPOINT || undefined,
+    s3ForcePathStyle: env.FILE_S3_FORCE_PATH_STYLE
+      ? env.FILE_S3_FORCE_PATH_STYLE === 'true'
+      : Boolean(env.FILE_S3_ENDPOINT),
+    s3AccessKeyId,
+    s3SecretAccessKey,
+    uploadUrlTtlSeconds: int(env.FILE_UPLOAD_URL_TTL_SECONDS, 600),
+    accessUrlTtlSeconds: int(env.FILE_ACCESS_URL_TTL_SECONDS, 300),
+    dailyQuotaBytes: int(env.FILE_DAILY_QUOTA_BYTES, 100_000_000),
+    clamAvHost: env.CLAMAV_HOST || undefined,
+    clamAvPort: int(env.CLAMAV_PORT, 3310),
+    clamAvTimeoutMs: int(env.CLAMAV_TIMEOUT_MS, 30_000),
+    localDir: env.FILE_LOCAL_DIR || undefined,
+  };
+  if (nodeEnv === 'production' && (!files.s3Bucket || !files.clamAvHost)) {
+    throw new Error('FILE_S3_BUCKET and CLAMAV_HOST must be configured in production');
   }
   return {
     nodeEnv,
