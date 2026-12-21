@@ -45,6 +45,9 @@ export type ExploreFilters = {
   sort: PlaceSort;
 };
 
+// "Gần tôi" never returns a place farther than this.
+export const NEAR_ME_RADIUS_M = 5_000;
+
 const DEFAULT_FILTERS: ExploreFilters = {
   q: '',
   amenities: [],
@@ -96,7 +99,7 @@ export function ExploreProvider({ children }: PropsWithChildren) {
 
   const locationRef = useRef<SelectedLocation>(location);
   locationRef.current = location;
-  const locatingRef = useRef(false);
+  const inflightRef = useRef<Promise<SelectedLocation | null> | null>(null);
   const lastReverseRef = useRef<{ coords: GeoPoint; label?: string } | null>(null);
 
   const setLocation = useCallback((next: SelectedLocation) => {
@@ -105,19 +108,26 @@ export function ExploreProvider({ children }: PropsWithChildren) {
   }, []);
 
   const patchFilters = useCallback((patch: Partial<ExploreFilters>) => {
-    setFilters(prev => ({ ...prev, ...patch }));
+    setFilters(prev => {
+      const next = { ...prev, ...patch };
+      // Sorting by distance belongs to "Gần tôi": leaving one leaves the other.
+      if (patch.nearMe === false && !patch.sort && prev.sort === 'DISTANCE') {
+        next.sort = 'RECOMMENDED';
+      }
+      return next;
+    });
   }, []);
 
   const resetFilters = useCallback(() => {
-    setFilters(prev => ({ ...DEFAULT_FILTERS, q: prev.q, sort: prev.sort }));
+    setFilters(prev => ({
+      ...DEFAULT_FILTERS,
+      q: prev.q,
+      sort: prev.sort === 'DISTANCE' ? 'RECOMMENDED' : prev.sort,
+    }));
   }, []);
 
-  const refreshCurrentLocation = useCallback(
-    async (opts: { silent?: boolean; activateNearMe?: boolean } = {}): Promise<SelectedLocation | null> => {
-      if (locatingRef.current) {
-        return locationRef.current.coords ? locationRef.current : null;
-      }
-      locatingRef.current = true;
+  const locate = useCallback(
+    async (opts: { silent?: boolean }): Promise<SelectedLocation | null> => {
       setLocating(true);
       if (!opts.silent) {
         setLocationError(undefined);
@@ -174,15 +184,12 @@ export function ExploreProvider({ children }: PropsWithChildren) {
           };
         }
 
+        // The user picked an area while the background refresh was running: keep their choice.
+        if (opts.silent && locationRef.current.source === 'manual') {
+          return null;
+        }
         setLocationState(nextLocation);
         setLocationError(undefined);
-        if (opts.activateNearMe) {
-          setFilters(prevFilters => ({
-            ...prevFilters,
-            nearMe: true,
-            sort: 'DISTANCE',
-          }));
-        }
         return nextLocation;
       } catch (err) {
         const message =
@@ -195,11 +202,34 @@ export function ExploreProvider({ children }: PropsWithChildren) {
         }
         return null;
       } finally {
-        locatingRef.current = false;
         setLocating(false);
       }
     },
     [api, toast],
+  );
+
+  const refreshCurrentLocation = useCallback(
+    async (opts: { silent?: boolean; activateNearMe?: boolean } = {}): Promise<SelectedLocation | null> => {
+      // Join a refresh that is already running, so a tap on "Gần tôi" during it is not lost.
+      const running = inflightRef.current;
+      let result = running ? await running : null;
+      if (!result && !(running && opts.silent)) {
+        const attempt = locate(opts);
+        inflightRef.current = attempt;
+        try {
+          result = await attempt;
+        } finally {
+          if (inflightRef.current === attempt) {
+            inflightRef.current = null;
+          }
+        }
+      }
+      if (result && opts.activateNearMe) {
+        patchFilters({ nearMe: true, sort: 'DISTANCE' });
+      }
+      return result;
+    },
+    [locate, patchFilters],
   );
 
   // Permissions are asked once, when the app opens; the silent refreshes below never prompt.

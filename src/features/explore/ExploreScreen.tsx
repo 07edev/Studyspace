@@ -11,7 +11,7 @@ import { colors, radii } from '../../shared/theme/tokens';
 import { AppText, Chip, ErrorState, LoadingState, PagedList } from '../../shared/ui';
 import { MapCanvas } from '../places/components/MapCanvas';
 import { PlaceCard } from '../places/components/PlaceCard';
-import { useExplore } from '../places/ExploreContext';
+import { NEAR_ME_RADIUS_M, useExplore } from '../places/ExploreContext';
 import { PLACE_CATEGORY_LABEL } from '../places/placeLabels';
 
 const CATEGORIES: PlaceCategory[] = ['CAFE', 'LIBRARY', 'COWORKING', 'STUDY_ROOM', 'OTHER'];
@@ -33,30 +33,26 @@ export function ExploreScreen() {
   const [bbox, setBbox] = useState(DEFAULT_BBOX);
 
   const isAuth = session.status === 'authenticated';
-  const queryParams = useMemo(() => {
-    const effectiveSort =
-      filters.nearMe && location.coords
-        ? 'DISTANCE'
-        : filters.sort === 'DISTANCE' && !location.coords
-          ? 'RECOMMENDED'
-          : filters.sort;
+  const nearMeCoords = filters.nearMe ? location.coords : undefined;
 
-    const params: Record<string, unknown> = {
-      sort: effectiveSort,
-    };
+  // Sent to both the list and the map, so the two views never disagree.
+  const filterParams = useMemo(() => {
+    const params: Record<string, unknown> = {};
     if (filters.q.trim()) {
       params.q = filters.q.trim();
     }
     if (filters.category) {
       params.category = filters.category;
     }
-    // When "Gần tôi" or realtime GPS is active, rank globally around exact user coordinates without truncating across province boundaries.
-    if (!filters.nearMe && location.source === 'manual' && location.provinceCode) {
+    if (nearMeCoords) {
+      params.lat = nearMeCoords.lat;
+      params.lng = nearMeCoords.lng;
+      params.radiusMeters = NEAR_ME_RADIUS_M;
+    } else if (location.source === 'manual' && location.provinceCode) {
       params.provinceCode = location.provinceCode;
-    }
-    if (location.coords) {
-      params.lat = location.coords.lat;
-      params.lng = location.coords.lng;
+      if (location.wardCode) {
+        params.wardCode = location.wardCode;
+      }
     }
     if (filters.amenities.length > 0) {
       params.amenities = filters.amenities.join(',');
@@ -80,7 +76,20 @@ export function ExploreScreen() {
       params.attributeFilters = JSON.stringify(filters.attributeFilters);
     }
     return params;
-  }, [filters, location]);
+  }, [filters, location, nearMeCoords]);
+
+  const queryParams = useMemo(() => {
+    const sort = nearMeCoords
+      ? 'DISTANCE'
+      : filters.sort === 'DISTANCE' && !location.coords
+        ? 'RECOMMENDED'
+        : filters.sort;
+    return {
+      ...filterParams,
+      sort,
+      ...(location.coords ? { lat: location.coords.lat, lng: location.coords.lng } : {}),
+    };
+  }, [filterParams, filters.sort, location.coords, nearMeCoords]);
 
   const onPressNearMe = async () => {
     if (filters.nearMe) {
@@ -105,15 +114,7 @@ export function ExploreScreen() {
     { authenticated: isAuth, enabled: viewMode === 'list' },
   );
 
-  const mapParams = useMemo(
-    () => ({
-      bbox,
-      ...(filters.category ? { category: filters.category } : {}),
-      ...(filters.amenities.length > 0 ? { amenities: filters.amenities.join(',') } : {}),
-      limit: 100,
-    }),
-    [bbox, filters.category, filters.amenities],
-  );
+  const mapParams = useMemo(() => ({ ...filterParams, bbox, limit: 100 }), [filterParams, bbox]);
   const mapQuery = useApiQuery<Page<PlaceMapFeature>>(
     queryKeys.places.map(mapParams),
     withQuery('/places/map', mapParams),
@@ -272,8 +273,14 @@ export function ExploreScreen() {
         header={headerControls}
         contentContainerStyle={styles.listContent}
         keyExtractor={item => item.id}
-        emptyTitle="Chưa tìm thấy địa điểm phù hợp"
-        emptyDescription="Thử đổi từ khóa, chọn khu vực khác hoặc bớt bộ lọc."
+        emptyTitle={
+          nearMeCoords ? 'Không có địa điểm phù hợp trong 5 km' : 'Chưa tìm thấy địa điểm phù hợp'
+        }
+        emptyDescription={
+          nearMeCoords
+            ? 'Bỏ chọn "Gần tôi" để xem cả những nơi xa hơn, hoặc bớt bộ lọc.'
+            : 'Thử đổi từ khóa, chọn khu vực khác hoặc bớt bộ lọc.'
+        }
         renderItem={place => (
           <PlaceCard
             place={place}

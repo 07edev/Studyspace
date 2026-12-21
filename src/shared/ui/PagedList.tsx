@@ -38,15 +38,20 @@ export function PagedList<T>({
   header,
   contentContainerStyle,
 }: Props<T>) {
-  if (query.status === 'loading') {
-    return <LoadingState />;
-  }
-  if (query.status === 'error') {
-    return <ErrorState message={query.error?.message ?? 'Đã có lỗi xảy ra.'} onRetry={query.retry} />;
+  const blocked =
+    query.status === 'loading' ? (
+      <LoadingState />
+    ) : query.status === 'error' ? (
+      <ErrorState message={query.error?.message ?? 'Đã có lỗi xảy ra.'} onRetry={query.retry} />
+    ) : undefined;
+  // A header holds the search box and filters: it must stay mounted while they change the query.
+  if (blocked && !header) {
+    return blocked;
   }
   return (
     <FlatList
-      data={query.items}
+      data={blocked ? [] : query.items}
+      keyboardShouldPersistTaps="handled"
       keyExtractor={keyExtractor}
       renderItem={({ item, index }) => renderItem(item, index)}
       ListHeaderComponent={header}
@@ -54,7 +59,7 @@ export function PagedList<T>({
       onEndReachedThreshold={0.4}
       onEndReached={query.fetchNext}
       refreshControl={<RefreshControl refreshing={query.isRefreshing} onRefresh={query.refresh} />}
-      ListEmptyComponent={<EmptyState title={emptyTitle} description={emptyDescription} />}
+      ListEmptyComponent={blocked ?? <EmptyState title={emptyTitle} description={emptyDescription} />}
       ListFooterComponent={
         query.isFetchingNext ? (
           <View accessibilityRole="progressbar" accessibilityLabel="Đang tải thêm" style={styles.footer}>
