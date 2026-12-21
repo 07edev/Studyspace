@@ -133,38 +133,78 @@ export function SuggestionDetailPage() {
       </Card>
 
       {s.type === 'CREATE' && s.proposedPlace && (
-        <div className="form-grid">
+        <>
+          <div className="form-grid">
+            <Card className="form">
+              <h2>Thông tin địa điểm đề xuất tạo mới</h2>
+              <dl className="facts">
+                <dt>Tên</dt>
+                <dd><strong>{s.proposedPlace.name}</strong></dd>
+                <dt>Danh mục</dt>
+                <dd>{PLACE_CATEGORY_LABEL[s.proposedPlace.category]}</dd>
+                <dt>Địa chỉ</dt>
+                <dd>{formatAddress(s.proposedPlace.address)}</dd>
+                <dt>Tọa độ</dt>
+                <dd>{formatCoords(s.proposedPlace.location)}</dd>
+                <dt>Giờ mở cửa</dt>
+                <dd>{summarizeHours(s.proposedPlace.hours)}</dd>
+                <dt>Khoảng giá</dt>
+                <dd>{formatPriceRange(s.proposedPlace.price)}</dd>
+                <dt>Môi trường</dt>
+                <dd>
+                  {QUIET_LEVEL_LABEL[s.proposedPlace.quietLevel ?? 'UNKNOWN']} ·{' '}
+                  {STUDY_SUITABILITY_LABEL[s.proposedPlace.studySuitability ?? 'UNKNOWN']}
+                </dd>
+                <dt>Tiện ích</dt>
+                <dd>{s.proposedPlace.amenities?.join(', ') || '—'}</dd>
+                <dt>Mô tả</dt>
+                <dd>{s.proposedPlace.description ?? '—'}</dd>
+              </dl>
+            </Card>
+            <Card className="form">
+              <div className="section-head">
+                <h2>Vị trí chính xác trên bản đồ</h2>
+                <a
+                  className="btn btn-ghost btn-sm"
+                  href={`https://www.openstreetmap.org/?mlat=${s.proposedPlace.location.lat}&mlon=${s.proposedPlace.location.lng}#map=17/${s.proposedPlace.location.lat}/${s.proposedPlace.location.lng}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Mở OpenStreetMap ↗
+                </a>
+              </div>
+              <MapPicker lat={s.proposedPlace.location.lat} lng={s.proposedPlace.location.lng} height={280} />
+            </Card>
+          </div>
+
           <Card className="form">
-            <h2>Thông tin địa điểm đề xuất tạo mới</h2>
-            <dl className="facts">
-              <dt>Tên</dt>
-              <dd><strong>{s.proposedPlace.name}</strong></dd>
-              <dt>Danh mục</dt>
-              <dd>{PLACE_CATEGORY_LABEL[s.proposedPlace.category]}</dd>
-              <dt>Địa chỉ</dt>
-              <dd>{formatAddress(s.proposedPlace.address)}</dd>
-              <dt>Tọa độ</dt>
-              <dd>{formatCoords(s.proposedPlace.location)}</dd>
-              <dt>Giờ mở cửa</dt>
-              <dd>{summarizeHours(s.proposedPlace.hours)}</dd>
-              <dt>Khoảng giá</dt>
-              <dd>{formatPriceRange(s.proposedPlace.price)}</dd>
-              <dt>Môi trường</dt>
-              <dd>
-                {QUIET_LEVEL_LABEL[s.proposedPlace.quietLevel ?? 'UNKNOWN']} ·{' '}
-                {STUDY_SUITABILITY_LABEL[s.proposedPlace.studySuitability ?? 'UNKNOWN']}
-              </dd>
-              <dt>Tiện ích</dt>
-              <dd>{s.proposedPlace.amenities?.join(', ') || '—'}</dd>
-              <dt>Mô tả</dt>
-              <dd>{s.proposedPlace.description ?? '—'}</dd>
-            </dl>
+            <h2>Hình ảnh không gian đề xuất ({s.proposedImages?.length ?? 0})</h2>
+            {!s.proposedImages || s.proposedImages.length === 0 ? (
+              <p className="muted">Người đề xuất chưa tải ảnh không gian lên.</p>
+            ) : (
+              <div className="thumb-grid">
+                {s.proposedImages.map((img, idx) => (
+                  <div className="thumb-card" key={img.fileId}>
+                    {img.url ? (
+                      <a href={img.url} target="_blank" rel="noreferrer">
+                        <img
+                          src={img.url}
+                          alt={img.alt ?? `${s.proposedPlace?.name ?? 'Không gian'} - ảnh ${idx + 1}`}
+                        />
+                      </a>
+                    ) : (
+                      <div className="thumb-fallback">{img.fileId}</div>
+                    )}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span className="muted" style={{ fontSize: 12 }}>#{idx + 1}</span>
+                      {img.isCover && <Badge tone="success">Ảnh bìa</Badge>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </Card>
-          <Card className="form">
-            <h2>Vị trí trên bản đồ</h2>
-            <MapPicker lat={s.proposedPlace.location.lat} lng={s.proposedPlace.location.lng} height={260} />
-          </Card>
-        </div>
+        </>
       )}
 
       {s.type === 'UPDATE' && (
@@ -304,7 +344,7 @@ function DecisionModal({
   return (
     <Modal
       title={isApprove ? 'Xác nhận duyệt đề xuất' : 'Từ chối đề xuất'}
-      size="C"
+      size={isApprove && suggestion.type === 'CREATE' ? 'L' : 'C'}
       onClose={onClose}
       dirty={reason !== ''}
     >
@@ -316,6 +356,31 @@ function DecisionModal({
               : 'Hệ thống sẽ áp dụng các thay đổi hợp lệ (không bị khóa) vào địa điểm và ghi nhận lịch sử.'
             : 'Người gửi sẽ nhận được thông báo cùng lý do từ chối.'}
         </p>
+        {isApprove && suggestion.type === 'CREATE' && suggestion.proposedPlace && (
+          <div className="form" style={{ gap: 10 }}>
+            <div className="muted" style={{ fontSize: 13 }}>
+              <strong>{suggestion.proposedPlace.name}</strong> · {formatAddress(suggestion.proposedPlace.address)}
+            </div>
+            <MapPicker
+              lat={suggestion.proposedPlace.location.lat}
+              lng={suggestion.proposedPlace.location.lng}
+              height={180}
+            />
+            {suggestion.proposedImages && suggestion.proposedImages.length > 0 && (
+              <div className="preview-thumbs">
+                {suggestion.proposedImages.map((img, idx) =>
+                  img.url ? (
+                    <img
+                      key={img.fileId}
+                      src={img.url}
+                      alt={img.alt ?? `Ảnh không gian ${idx + 1}`}
+                    />
+                  ) : null,
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <TextArea
           label={isApprove ? 'Ghi chú duyệt (tùy chọn)' : 'Lý do từ chối *'}
           value={reason}

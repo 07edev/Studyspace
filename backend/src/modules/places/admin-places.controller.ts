@@ -27,6 +27,12 @@ export class AdminPlacesController {
   }
 
   @RequirePermission('PLACES', 'READ')
+  @Get('analytics/sources')
+  sourceAnalytics() {
+    return this.adminPlaces.sourceAnalytics();
+  }
+
+  @RequirePermission('PLACES', 'READ')
   @Get(':placeId')
   detail(@Param('placeId') placeId: string) {
     return this.adminPlaces.detail(placeId);

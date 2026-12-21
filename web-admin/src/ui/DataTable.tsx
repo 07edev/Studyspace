@@ -5,7 +5,7 @@ import { EmptyState, ErrorState, LoadingState } from './states';
 
 export type Column<T> = {
   key: string;
-  header: string;
+  header: ReactNode;
   render: (row: T) => ReactNode;
   // Optional fixed width, e.g. '120px'.
   width?: string;

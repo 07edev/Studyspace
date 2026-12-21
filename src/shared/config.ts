@@ -1,12 +1,34 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform, TurboModuleRegistry } from 'react-native';
 
-// Development: the Android emulator reaches the host machine at 10.0.2.2 (plain HTTP is
-// allowed in debug builds only). Release builds MUST point at the HTTPS production API;
-// set it here (or inject it at build time) before publishing.
-const DEV_API =
-  Platform.OS === 'android'
-    ? 'http://10.0.2.2:3000/api/v1'
-    : 'http://localhost:3000/api/v1';
+// Development: derive host from Metro's SourceCode TurboModule (`getConstants().scriptURL` on RN 0.85+)
+// so physical USB devices (`adb reverse tcp:8081` + `tcp:3000` -> `localhost`) and LAN Wi-Fi devices
+// reach the local backend automatically, falling back to 10.0.2.2 on emulators.
+function resolveDevHost(): string {
+  const turboSourceCode = TurboModuleRegistry?.get?.('SourceCode') as
+    | { getConstants?: () => { scriptURL?: string } }
+    | null
+    | undefined;
+  const legacySourceCode = NativeModules?.SourceCode as
+    | { scriptURL?: string; getConstants?: () => { scriptURL?: string } }
+    | undefined;
+  const scriptURL =
+    turboSourceCode?.getConstants?.()?.scriptURL ??
+    legacySourceCode?.getConstants?.()?.scriptURL ??
+    legacySourceCode?.scriptURL;
+  if (typeof scriptURL === 'string') {
+    const match = scriptURL.match(/^https?:\/\/([^:/]+)/i);
+    if (match?.[1]) {
+      // On Android, map `localhost` -> IPv4 `127.0.0.1` to avoid OkHttp IPv6 [::1] fallback when using adb reverse.
+      const host = match[1].toLowerCase() === 'localhost' && Platform.OS === 'android'
+        ? '127.0.0.1'
+        : match[1];
+      return host;
+    }
+  }
+  return Platform.OS === 'android' ? '10.0.2.2' : 'localhost';
+}
+
+const DEV_API = `http://${resolveDevHost()}:3000/api/v1`;
 const PROD_API = 'https://api.studyspace.example/api/v1';
 
 export const API_BASE_URL = __DEV__ ? DEV_API : PROD_API;

@@ -110,4 +110,53 @@ describe('Place Suggestions moderation (ADM-13, ADM-14)', () => {
     expect(screen.queryByRole('button', { name: 'Duyệt đề xuất' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Từ chối' })).not.toBeInTheDocument();
   });
+
+  it('displays proposed space photos and exact map location on CREATE suggestion detail and approve dialog', async () => {
+    const photoUrl = '/api/v1/places/media/65f000000000000000000701';
+    const item = makeSuggestion({
+      type: 'CREATE',
+      placeId: undefined,
+      placeName: 'Góc Học Yên Xá',
+      changes: undefined,
+      proposedPlace: {
+        name: 'Góc Học Yên Xá',
+        category: 'CAFE',
+        address: {
+          line1: '48A1 ngõ 123 Yên Xá',
+          wardCode: '00643',
+          provinceCode: '01',
+          countryCode: 'VN',
+          displayText: '48A1 ngõ 123 Yên Xá, Phường Thanh Liệt, Thành phố Hà Nội',
+        },
+        location: { lat: 20.971234, lng: 105.798765 },
+        imageFileIds: ['65f000000000000000000701'],
+        coverFileId: '65f000000000000000000701',
+        origin: 'USER_SUGGESTION',
+      },
+      proposedImages: [
+        {
+          fileId: '65f000000000000000000701',
+          url: photoUrl,
+          alt: 'Bàn học yên tĩnh',
+          sortOrder: 0,
+          isCover: true,
+        },
+      ],
+    });
+    mockApi({
+      ...signedIn(superAdmin()),
+      [`GET /admin/place-suggestions/${item.id}`]: () => ok(item),
+    });
+
+    renderApp(`/place-suggestions/${item.id}`);
+    expect(await screen.findByText('Hình ảnh không gian đề xuất (1)')).toBeInTheDocument();
+    expect(screen.getByText('Vị trí chính xác trên bản đồ')).toBeInTheDocument();
+    expect(screen.getByText('Ảnh bìa')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Bàn học yên tĩnh' })).toHaveAttribute('src', photoUrl);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Duyệt đề xuất' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('img', { name: 'Bàn học yên tĩnh' })).toHaveAttribute('src', photoUrl);
+  });
 });

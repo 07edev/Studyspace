@@ -13,7 +13,9 @@
     "test": "vitest run",
     "mail:test": "ts-node --transpile-only scripts/send-test-mail.ts",
     "seed:admin": "ts-node --transpile-only scripts/seed-super-admin.ts",
-    "seed:taxonomy": "ts-node --transpile-only scripts/seed-taxonomy.ts"
+    "seed:taxonomy": "ts-node --transpile-only scripts/seed-taxonomy.ts",
+    "migrate:places": "ts-node --transpile-only scripts/migrate-place-indexes.ts",
+    "import:places": "ts-node --transpile-only scripts/import-open-places.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.0.0",
@@ -30,7 +32,6 @@
     "google-auth-library": "^11.3.4",
     "helmet": "^8.3.0",
     "mongoose": "^9.12.1",
-    "nodemailer": "^10.4.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
   },
@@ -39,7 +40,6 @@
     "@swc/core": "^1.16.22",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.6",
-    "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^7.2.1",
     "supertest": "^7.3.2",
     "ts-node-dev": "^2.0.0",
