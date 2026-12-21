@@ -1,25 +1,33 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
-import { createTransport, type Transporter } from 'nodemailer';
+import { Injectable, Logger } from '@nestjs/common';
 import { ApiException } from '../../common/api-error';
-import { APP_CONFIG, type AppConfig } from '../../config/configuration';
+import type { AppConfig, BrevoConfig } from '../../config/configuration';
 
 export type OtpDestination = { email?: string; phone?: string };
+export type FetchLike = typeof fetch;
 
 const escapeHtml = (text: string) =>
-  text.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] as string);
+  text.replace(
+    /[&<>"']/g,
+    ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] as string,
+  );
 
-// Delivery abstraction used by auth. Email goes out through SMTP when configured; there is
-// no SMS provider yet (see canSendSms), so phone-based codes are refused instead of faked.
+// Delivery abstraction used by auth and admin invitations.
+// All real emails (development and production) go through Brevo Transactional Email API.
+// There is no SMS provider yet (see canSendSms), so phone-based codes are refused instead of faked.
 export abstract class MailService {
   abstract sendOtp(to: OtpDestination, purpose: string, code: string): Promise<void>;
   /**
    * Tells a newly created admin how to set their first password. It carries no code and no
    * password: the person uses "Quên mật khẩu" on the admin site, which sends a fresh code.
    */
-  abstract sendAdminInvite(to: { email: string }, invitedBy: string, adminSiteUrl?: string): Promise<void>;
+  abstract sendAdminInvite(
+    to: { email: string },
+    invitedBy: string,
+    adminSiteUrl?: string,
+  ): Promise<void>;
   /** False when no SMS gateway exists: callers must refuse phone flows up front. */
   abstract canSendSms(): boolean;
-  /** Test/dev helper: last code sent to an address. Always undefined for real deliveries. */
+  /** Test-only helper: last code sent to an address. Always undefined for real deliveries. */
   abstract peekOtp(address: string, purpose: string): string | undefined;
 }
 
@@ -34,34 +42,23 @@ const INTRO: Record<string, string> = {
   CONTACT_CHANGE: 'Dùng mã dưới đây để xác nhận thay đổi thông tin liên hệ',
 };
 
+/** In-memory mail double used exclusively in NODE_ENV=test so automated tests never call Brevo. */
 @Injectable()
-export class DevMailService extends MailService {
-  private readonly logger = new Logger('Mail');
+export class TestMailService extends MailService {
   private readonly sent = new Map<string, string>();
-
-  constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {
-    super();
-  }
+  readonly invites: string[] = [];
 
   async sendOtp(to: OtpDestination, purpose: string, code: string): Promise<void> {
     const address = to.email ?? to.phone ?? '';
     this.sent.set(`${address}|${purpose}`, code);
-    if (this.config.nodeEnv !== 'test') {
-      this.logger.log(`[DEV ONLY] OTP ${purpose} for ${address}: ${code}`);
-    }
   }
-
-  readonly invites: string[] = [];
 
   async sendAdminInvite(to: { email: string }): Promise<void> {
     this.invites.push(to.email);
-    if (this.config.nodeEnv !== 'test') {
-      this.logger.log(`[DEV ONLY] Admin invitation for ${to.email} (no code inside)`);
-    }
   }
 
   canSendSms() {
-    return true; // dev: the code is just logged
+    return true;
   }
 
   peekOtp(address: string, purpose: string): string | undefined {
@@ -70,32 +67,88 @@ export class DevMailService extends MailService {
 }
 
 @Injectable()
-export class SmtpMailService extends MailService {
+export class BrevoMailService extends MailService {
   private readonly logger = new Logger('Mail');
-  private readonly transport: Transporter;
+  private readonly brevo: BrevoConfig;
+  private readonly httpFetch: FetchLike;
 
-  // `transport` is injectable so tests can capture messages without a network.
+  // `httpFetch` is injectable so tests can inspect requests and simulate responses without network.
   constructor(
     private readonly config: AppConfig,
-    transport?: Transporter,
+    httpFetch: FetchLike = fetch,
   ) {
     super();
-    const smtp = config.smtp;
-    if (!smtp && !transport) {
-      throw new Error('SMTP is not configured');
+    if (!config.brevo) {
+      throw new Error('Brevo is not configured');
     }
-    this.transport =
-      transport ??
-      createTransport({
-        host: smtp!.host,
-        port: smtp!.port,
-        secure: smtp!.secure,
-        requireTLS: !smtp!.secure,
-        auth: smtp!.user ? { user: smtp!.user, pass: smtp!.pass } : undefined,
-        connectionTimeout: 10_000,
-        greetingTimeout: 10_000,
-        socketTimeout: 15_000,
+    this.brevo = config.brevo;
+    this.httpFetch = httpFetch;
+  }
+
+  private async sendViaBrevo(payload: {
+    to: string;
+    subject: string;
+    textContent: string;
+    htmlContent: string;
+    tags: string[];
+    contextLabel: string;
+  }): Promise<void> {
+    let response: Response;
+    try {
+      response = await this.httpFetch(this.brevo.apiUrl, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          'api-key': this.brevo.apiKey,
+        },
+        body: JSON.stringify({
+          sender: {
+            name: this.brevo.senderName,
+            email: this.brevo.senderEmail,
+          },
+          to: [{ email: payload.to }],
+          subject: payload.subject,
+          textContent: payload.textContent,
+          htmlContent: payload.htmlContent,
+          tags: payload.tags,
+        }),
+        signal: AbortSignal.timeout(this.brevo.timeoutMs),
       });
+    } catch (error) {
+      // Log the transport failure but never the OTP code or API key.
+      this.logger.error(
+        `Brevo request failed while sending ${payload.contextLabel}: ${(error as Error).message}`,
+      );
+      throw new ApiException(
+        503,
+        'MAIL_DELIVERY_FAILED',
+        'Không thể gửi email lúc này. Vui lòng thử lại sau.',
+      );
+    }
+
+    if (!response.ok) {
+      const raw = await response.text().catch(() => '');
+      let detail = `HTTP ${response.status}`;
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { code?: string; message?: string };
+          if (parsed?.code || parsed?.message) {
+            detail = `HTTP ${response.status} (${parsed.code ?? 'error'}: ${parsed.message ?? 'unknown'})`;
+          } else {
+            detail = `HTTP ${response.status} (${raw.slice(0, 200)})`;
+          }
+        } catch {
+          detail = `HTTP ${response.status} (${raw.slice(0, 200)})`;
+        }
+      }
+      this.logger.error(`Brevo rejected ${payload.contextLabel}: ${detail}`);
+      throw new ApiException(
+        503,
+        'MAIL_DELIVERY_FAILED',
+        'Không thể gửi email lúc này. Vui lòng thử lại sau.',
+      );
+    }
   }
 
   async sendOtp(to: OtpDestination, purpose: string, code: string): Promise<void> {
@@ -106,59 +159,51 @@ export class SmtpMailService extends MailService {
         'Chưa hỗ trợ gửi mã qua tin nhắn SMS. Vui lòng dùng email.',
       );
     }
-    const minutes = Math.round(this.config.otpTtlSeconds / 60);
+    const minutes = Math.max(1, Math.round(this.config.otpTtlSeconds / 60));
     const intro = INTRO[purpose] ?? 'Mã xác minh của bạn';
-    try {
-      await this.transport.sendMail({
-        from: this.config.smtp?.from,
-        to: to.email,
-        subject: SUBJECTS[purpose] ?? 'Mã xác minh StudySpace',
-        text:
-          `${intro}:\n\n${code}\n\n` +
-          `Mã có hiệu lực trong ${minutes} phút. Không chia sẻ mã này với bất kỳ ai, ` +
-          `kể cả nhân viên StudySpace. Nếu bạn không yêu cầu, hãy bỏ qua email này.`,
-        html:
-          `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#182E28">` +
-          `<h2 style="color:#285C49">StudySpace</h2><p>${intro}:</p>` +
-          `<p style="font-size:32px;letter-spacing:8px;font-weight:bold;margin:16px 0">${code}</p>` +
-          `<p>Mã có hiệu lực trong ${minutes} phút. Không chia sẻ mã này với bất kỳ ai.</p>` +
-          `<p style="color:#66766E;font-size:13px">Nếu bạn không yêu cầu, hãy bỏ qua email này.</p></div>`,
-      });
-    } catch (error) {
-      // Log the failure but never the code.
-      this.logger.error(`Failed to send ${purpose} email: ${(error as Error).message}`);
-      throw new ApiException(
-        503,
-        'MAIL_DELIVERY_FAILED',
-        'Không thể gửi email lúc này. Vui lòng thử lại sau.',
-      );
-    }
+    const subject = SUBJECTS[purpose] ?? 'Mã xác minh StudySpace';
+    await this.sendViaBrevo({
+      to: to.email,
+      subject,
+      textContent:
+        `${intro}:\n\n${code}\n\n` +
+        `Mã có hiệu lực trong ${minutes} phút. Không chia sẻ mã này với bất kỳ ai, ` +
+        `kể cả nhân viên StudySpace. Nếu bạn không yêu cầu, hãy bỏ qua email này.`,
+      htmlContent:
+        `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#182E28">` +
+        `<h2 style="color:#285C49">StudySpace</h2><p>${escapeHtml(intro)}:</p>` +
+        `<p style="font-size:32px;letter-spacing:8px;font-weight:bold;margin:16px 0">${escapeHtml(code)}</p>` +
+        `<p>Mã có hiệu lực trong ${minutes} phút. Không chia sẻ mã này với bất kỳ ai.</p>` +
+        `<p style="color:#66766E;font-size:13px">Nếu bạn không yêu cầu, hãy bỏ qua email này.</p></div>`,
+      tags: ['studyspace', 'otp', purpose.toLowerCase()],
+      contextLabel: `${purpose} email`,
+    });
   }
 
-  async sendAdminInvite(to: { email: string }, invitedBy: string, adminSiteUrl?: string): Promise<void> {
+  async sendAdminInvite(
+    to: { email: string },
+    invitedBy: string,
+    adminSiteUrl?: string,
+  ): Promise<void> {
     const where = adminSiteUrl ? ` tại ${adminSiteUrl}` : '';
     const steps =
       `Mở trang quản trị${where}, chọn "Quên mật khẩu", nhập đúng email này và làm theo hướng dẫn ` +
       `để tạo mật khẩu đầu tiên.`;
-    try {
-      await this.transport.sendMail({
-        from: this.config.smtp?.from,
-        to: to.email,
-        subject: 'Lời mời làm quản trị viên StudySpace',
-        text:
-          `${invitedBy} đã mời bạn làm quản trị viên StudySpace.\n\n${steps}\n\n` +
-          `Email này không chứa mật khẩu. Nếu bạn không mong đợi lời mời, hãy bỏ qua email này.`,
-        html:
-          `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#182E28">` +
-          `<h2 style="color:#285C49">StudySpace</h2>` +
-          `<p><strong>${escapeHtml(invitedBy)}</strong> đã mời bạn làm quản trị viên StudySpace.</p>` +
-          `<p>${escapeHtml(steps)}</p>` +
-          `<p style="color:#66766E;font-size:13px">Email này không chứa mật khẩu. Nếu bạn không mong đợi lời mời, hãy bỏ qua email này.</p></div>`,
-      });
-    } catch (error) {
-      this.logger.error(`Failed to send admin invitation: ${(error as Error).message}`);
-      throw new ApiException(503, 'MAIL_DELIVERY_FAILED', 'Không thể gửi email lúc này. Vui lòng thử lại sau.');
-    }
+    await this.sendViaBrevo({
+      to: to.email,
+      subject: 'Lời mời làm quản trị viên StudySpace',
+      textContent:
+        `${invitedBy} đã mời bạn làm quản trị viên StudySpace.\n\n${steps}\n\n` +
+        `Email này không chứa mật khẩu. Nếu bạn không mong đợi lời mời, hãy bỏ qua email này.`,
+      htmlContent:
+        `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#182E28">` +
+        `<h2 style="color:#285C49">StudySpace</h2>` +
+        `<p><strong>${escapeHtml(invitedBy)}</strong> đã mời bạn làm quản trị viên StudySpace.</p>` +
+        `<p>${escapeHtml(steps)}</p>` +
+        `<p style="color:#66766E;font-size:13px">Email này không chứa mật khẩu. Nếu bạn không mong đợi lời mời, hãy bỏ qua email này.</p></div>`,
+      tags: ['studyspace', 'admin_invite'],
+      contextLabel: 'admin invitation email',
+    });
   }
 
   canSendSms() {

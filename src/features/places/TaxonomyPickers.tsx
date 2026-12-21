@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { Check, ChevronRight } from 'lucide-react-native';
+import { StyleSheet, View } from 'react-native';
+import { ChevronRight } from 'lucide-react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
 import type { TaxonomyItem } from '../../shared/contracts/places';
 import { queryKeys, usePagedQuery } from '../../shared/query';
-import { colors, radii } from '../../shared/theme/tokens';
+import { colors } from '../../shared/theme/tokens';
 import {
   AppText,
   Button,
@@ -255,7 +255,7 @@ const PROVINCE_CENTERS: Record<string, { lat: number; lng: number }> = {
 
 // U09 - Chon khu vuc (Tinh/Thanh pho & Phuong/Xa)
 export function LocationPickerModal() {
-  const { location, setLocation } = useExplore();
+  const { location, setLocation, locating, refreshCurrentLocation, patchFilters } = useExplore();
   const { close } = useModal();
   const toast = useToast();
   const [step, setStep] = useState<'province' | 'ward'>('province');
@@ -271,7 +271,7 @@ export function LocationPickerModal() {
     queryKeys.taxonomy.wards(pickedProvince?.code ?? ''),
     '/locations/wards',
     pickedProvince ? { provinceCode: pickedProvince.code } : {},
-    { authenticated: false, enabled: step === 'ward' && Boolean(pickedProvince), limit: 100 },
+    { authenticated: false, enabled: step === 'ward' && Boolean(pickedProvince), limit: 500 },
   );
 
   const applyProvinceOnly = () => {
@@ -282,18 +282,34 @@ export function LocationPickerModal() {
       provinceCode: pickedProvince.code,
       provinceName: pickedProvince.name,
       coords: PROVINCE_CENTERS[pickedProvince.code],
+      source: 'manual',
     });
+    patchFilters({ nearMe: false });
     toast(`Đã chọn khu vực ${pickedProvince.name}.`);
     close();
+  };
+
+  const applyCurrentGps = async () => {
+    const resolved = await refreshCurrentLocation({ silent: false, activateNearMe: true });
+    if (resolved) {
+      toast('Đã cập nhật theo vị trí hiện tại của bạn.');
+      close();
+    }
   };
 
   return (
     <View style={styles.root}>
       <ModalTopBar>
+        <Button
+          variant="secondary"
+          title={locating ? 'Đang lấy vị trí hiện tại…' : 'Dùng vị trí hiện tại (GPS)'}
+          loading={locating}
+          onPress={() => void applyCurrentGps()}
+        />
         <View style={styles.rowBetween}>
           <AppText variant="caption" muted style={styles.grow}>
             {step === 'province'
-              ? 'Chọn Tỉnh / Thành phố để ưu tiên gợi ý địa điểm gần khu vực của bạn.'
+              ? 'Hoặc chọn Tỉnh / Thành phố thủ công để lọc địa điểm theo khu vực.'
               : `Đang chọn Phường / Xã thuộc ${pickedProvince?.name}`}
           </AppText>
           {location.provinceCode ? (
@@ -302,6 +318,7 @@ export function LocationPickerModal() {
               title="Bỏ lọc khu vực"
               onPress={() => {
                 setLocation({});
+                patchFilters({ nearMe: false });
                 toast('Đã đặt lại khu vực mặc định.');
                 close();
               }}
@@ -341,7 +358,9 @@ export function LocationPickerModal() {
                     wardCode: item.code,
                     wardName: item.name,
                     coords: pickedProvince ? PROVINCE_CENTERS[pickedProvince.code] : undefined,
+                    source: 'manual',
                   });
+                  patchFilters({ nearMe: false });
                   toast(`Đã chọn ${item.name}, ${pickedProvince?.name ?? ''}.`);
                   close();
                 }

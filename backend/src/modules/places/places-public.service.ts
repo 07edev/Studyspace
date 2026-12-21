@@ -20,6 +20,7 @@ import {
   type PlaceWithId,
 } from './place.mapper';
 import { FavoriteLookupRegistry } from './ports/favorite-lookup.port';
+import { resolveProvinceFromText } from './providers/vn-admin-aliases';
 import { PlaceAttributeDefinitionEntity } from './schemas/place-attribute-definition.schema';
 import { PlaceEntity } from './schemas/place.schema';
 import { haversineMeters, isOpenNowVn } from './utils/opening-hours.util';
@@ -143,18 +144,21 @@ export class PlacesPublicService {
     const coords = hasCoords ? { lat: query.lat!, lng: query.lng! } : undefined;
     const baseFilter: QueryFilter<PlaceEntity> = { status: PlaceStatus.PUBLISHED };
 
-    const [categoriesPage, topRatedDocs, recentlyUpdatedDocs, nearbyDocs] = await Promise.all([
+    const [categoriesPage, topRatedDocs, newestDocs, nearbyDocs] = await Promise.all([
       this.taxonomy.listByKind(TaxonomyKind.PLACE_CATEGORY, { page: 1, limit: 20 }),
+      // Highest rated first (ratingAverage desc -> ratingCount desc)
       this.places
         .find(baseFilter)
         .sort({ ratingAverage: -1, ratingCount: -1, _id: -1 })
         .limit(8)
         .lean(),
+      // Newly added places first ("Địa điểm mới mở": createdAt desc)
       this.places
         .find(baseFilter)
-        .sort({ updatedAt: -1, _id: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .limit(8)
         .lean(),
+      // Nearest places to user's realtime GPS coordinates (no small cutoff so nearby is always populated)
       hasCoords
         ? this.places
             .find({
@@ -162,7 +166,6 @@ export class PlacesPublicService {
               location: {
                 $near: {
                   $geometry: { type: 'Point', coordinates: [query.lng!, query.lat!] },
-                  $maxDistance: 15_000,
                 },
               },
             })
@@ -171,10 +174,28 @@ export class PlacesPublicService {
         : this.places.find(baseFilter).sort({ ratingCount: -1, _id: -1 }).limit(8).lean(),
     ]);
 
+    const sortedNearbyDocs = hasCoords
+      ? [...nearbyDocs].sort((a, b) => {
+          const da = haversineMeters(
+            query.lat!,
+            query.lng!,
+            a.location.coordinates[1],
+            a.location.coordinates[0],
+          );
+          const db = haversineMeters(
+            query.lat!,
+            query.lng!,
+            b.location.coordinates[1],
+            b.location.coordinates[0],
+          );
+          return da - db;
+        })
+      : nearbyDocs;
+
     const [nearby, topRated, recentlyUpdated] = await Promise.all([
-      this.attachFavorites(nearbyDocs, userId, coords),
+      this.attachFavorites(sortedNearbyDocs, userId, coords),
       this.attachFavorites(topRatedDocs, userId, coords),
-      this.attachFavorites(recentlyUpdatedDocs, userId, coords),
+      this.attachFavorites(newestDocs, userId, coords),
     ]);
 
     return {
@@ -224,11 +245,30 @@ export class PlacesPublicService {
     if (query.q) {
       const normalized = normalizeSearchText(query.q);
       const raw = new RegExp(escapeRegex(query.q), 'i');
+      const tokens = normalized.split(' ').filter(t => t.length >= 2);
+      const provinceHit = resolveProvinceFromText(query.q);
       filter.$or = [
         { name: raw },
-        ...(normalized ? [{ nameNormalized: new RegExp(escapeRegex(normalized), 'i') }] : []),
+        ...(normalized
+          ? [
+              { nameNormalized: new RegExp(escapeRegex(normalized), 'i') },
+              { searchText: new RegExp(escapeRegex(normalized), 'i') },
+            ]
+          : []),
+        ...(tokens.length > 1
+          ? [
+              {
+                $and: tokens.map(t => ({
+                  searchText: new RegExp(escapeRegex(t), 'i'),
+                })),
+              },
+            ]
+          : []),
         { 'address.line1': raw },
         { 'address.displayText': raw },
+        ...(provinceHit && !query.provinceCode
+          ? [{ 'address.provinceCode': provinceHit.code }]
+          : []),
       ];
     }
 
@@ -243,6 +283,7 @@ export class PlacesPublicService {
     }
 
     const coords = hasLat ? { lat: query.lat!, lng: query.lng! } : undefined;
+    const baseFilterNoGeo = { ...filter };
     if (coords && query.radiusMeters) {
       filter.location = {
         $geoWithin: {
@@ -251,31 +292,68 @@ export class PlacesPublicService {
       };
     }
 
-    // When filtering openNow or sorting by DISTANCE, evaluate in-memory on bounded set for exact UTC+7 / distance.
-    if (query.openNow || query.sort === 'DISTANCE') {
+    // Bounded progressive radius expansion when internal spatial query returns sparse results (< 5)
+    if (coords && query.radiusMeters && query.radiusMeters < 20_000) {
+      const initialCount = await this.places.countDocuments(filter);
+      if (initialCount < 5) {
+        const expanded = Math.min(query.radiusMeters * 2, 25_000);
+        filter.location = {
+          $geoWithin: {
+            $centerSphere: [[coords.lng, coords.lat], expanded / 6_378_100],
+          },
+        };
+      }
+    }
+    void baseFilterNoGeo;
+
+    const effectiveSort = query.sort ?? 'RECOMMENDED';
+    const needsInMemoryRanking =
+      Boolean(query.openNow) ||
+      effectiveSort === 'RECOMMENDED' ||
+      effectiveSort === 'DISTANCE' ||
+      effectiveSort === 'PRICE_ASC';
+
+    // Evaluate in-memory on bounded set for exact UTC+7 openNow priority, haversine distance, and price ranking.
+    if (needsInMemoryRanking) {
       const candidates: PlaceWithId[] = await this.places.find(filter).limit(500).lean();
       const now = new Date();
       let matched: PlaceWithId[] = query.openNow
         ? candidates.filter(p => isOpenNowVn(p.hours, now))
         : candidates;
-      if (query.sort === 'DISTANCE' && coords) {
+
+      const distOf = (p: PlaceWithId) =>
+        coords
+          ? haversineMeters(coords.lat, coords.lng, p.location.coordinates[1], p.location.coordinates[0])
+          : Number.POSITIVE_INFINITY;
+
+      if (effectiveSort === 'DISTANCE' || effectiveSort === 'RECOMMENDED') {
         matched = [...matched].sort((a, b) => {
-          const da = haversineMeters(
-            coords.lat,
-            coords.lng,
-            a.location.coordinates[1],
-            a.location.coordinates[0],
-          );
-          const db = haversineMeters(
-            coords.lat,
-            coords.lng,
-            b.location.coordinates[1],
-            b.location.coordinates[0],
-          );
-          return da - db;
+          // Always prioritize currently open places ahead of closed places
+          const openDiff = Number(isOpenNowVn(b.hours, now)) - Number(isOpenNowVn(a.hours, now));
+          if (openDiff !== 0) return openDiff;
+          if (coords) {
+            const dDiff = distOf(a) - distOf(b);
+            if (Math.abs(dDiff) > 1) return dDiff;
+          }
+          const ratingDiff = (b.ratingAverage ?? 0) - (a.ratingAverage ?? 0);
+          if (ratingDiff !== 0) return ratingDiff;
+          return (b.ratingCount ?? 0) - (a.ratingCount ?? 0);
+        });
+      } else if (effectiveSort === 'PRICE_ASC') {
+        matched = [...matched].sort((a, b) => {
+          const openDiff = Number(isOpenNowVn(b.hours, now)) - Number(isOpenNowVn(a.hours, now));
+          if (openDiff !== 0) return openDiff;
+          const aPrice = a.price?.minVnd ?? Number.POSITIVE_INFINITY;
+          const bPrice = b.price?.minVnd ?? Number.POSITIVE_INFINITY;
+          if (aPrice !== bPrice) return aPrice - bPrice;
+          if (coords) {
+            const dDiff = distOf(a) - distOf(b);
+            if (Math.abs(dDiff) > 1) return dDiff;
+          }
+          return (b.ratingAverage ?? 0) - (a.ratingAverage ?? 0);
         });
       } else {
-        matched = this.sortInMemory(matched, query.sort);
+        matched = this.sortInMemory(matched, effectiveSort);
       }
       const total = matched.length;
       const slice = matched.slice(skip, skip + limit);
@@ -284,11 +362,13 @@ export class PlacesPublicService {
     }
 
     const sortSpec: Record<string, 1 | -1> =
-      query.sort === 'RATING'
+      effectiveSort === 'RATING'
         ? { ratingAverage: -1, ratingCount: -1, _id: -1 }
-        : query.sort === 'POPULAR'
-          ? { ratingCount: -1, ratingAverage: -1, _id: -1 }
-          : { updatedAt: -1, _id: -1 };
+        : effectiveSort === 'NEWEST'
+          ? { createdAt: -1, _id: -1 }
+          : effectiveSort === 'POPULAR'
+            ? { ratingCount: -1, ratingAverage: -1, _id: -1 }
+            : { updatedAt: -1, _id: -1 };
 
     const [docs, total] = await Promise.all([
       this.places.find(filter).sort(sortSpec).skip(skip).limit(limit).lean(),
@@ -301,7 +381,16 @@ export class PlacesPublicService {
   private sortInMemory(docs: PlaceWithId[], sort?: PlacesPublicQueryDto['sort']) {
     const copy = [...docs];
     if (sort === 'RATING') {
-      return copy.sort((a, b) => (b.ratingAverage ?? 0) - (a.ratingAverage ?? 0));
+      return copy.sort(
+        (a, b) =>
+          (b.ratingAverage ?? 0) - (a.ratingAverage ?? 0) ||
+          (b.ratingCount ?? 0) - (a.ratingCount ?? 0),
+      );
+    }
+    if (sort === 'NEWEST') {
+      return copy.sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
     }
     if (sort === 'POPULAR') {
       return copy.sort((a, b) => (b.ratingCount ?? 0) - (a.ratingCount ?? 0));

@@ -3,7 +3,7 @@ import { APP_CONFIG, type AppConfig } from '../../config/configuration';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { GoogleLibVerifier, GoogleTokenVerifier } from './google-verifier';
-import { DevMailService, MailService, SmtpMailService } from './mail.service';
+import { BrevoMailService, MailService, TestMailService } from './mail.service';
 import { OtpService } from './otp.service';
 import { PasswordService } from './password.service';
 import { SessionService } from './session.service';
@@ -18,9 +18,18 @@ import { SessionService } from './session.service';
     {
       provide: MailService,
       inject: [APP_CONFIG],
-      // Real SMTP whenever it is configured (mandatory in production); log-only dev mail otherwise.
-      useFactory: (config: AppConfig) =>
-        config.smtp ? new SmtpMailService(config) : new DevMailService(config),
+      // All emails go through Brevo outside tests; automated tests use in-memory TestMailService unless brevo is configured.
+      useFactory: (config: AppConfig) => {
+        if (config.brevo) {
+          return new BrevoMailService(config);
+        }
+        if (config.nodeEnv === 'test') {
+          return new TestMailService();
+        }
+        throw new Error(
+          'Brevo mail is not configured. Set BREVO_API_KEY and BREVO_SENDER_EMAIL in backend/.env.',
+        );
+      },
     },
     { provide: GoogleTokenVerifier, useClass: GoogleLibVerifier },
   ],
