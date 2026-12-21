@@ -27,7 +27,7 @@ const makeSuggestion = (overrides: Partial<Suggestion> = {}): Suggestion => ({
 });
 
 describe('Place Suggestions moderation (ADM-13, ADM-14)', () => {
-  it('lists suggestions and opens A28 quick view', async () => {
+  it('lists suggestions and opens the suggestion in a modal (A28)', async () => {
     const item = makeSuggestion();
     mockApi({
       ...signedIn(superAdmin()),
@@ -39,9 +39,9 @@ describe('Place Suggestions moderation (ADM-13, ADM-14)', () => {
     expect(await screen.findByText('The Study Hub Q1')).toBeInTheDocument();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: `Xem nhanh đề xuất ${item.id}` }));
+    await user.click(screen.getByRole('button', { name: `Xem đề xuất ${item.id}` }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Minh Sinh Viên')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Minh Sinh Viên')).toBeInTheDocument();
   });
 
   it('approves suggestion on ADM-14 with expectedVersion and Idempotency-Key', async () => {
@@ -49,6 +49,7 @@ describe('Place Suggestions moderation (ADM-13, ADM-14)', () => {
     const calls: { body: unknown; idem: string | null }[] = [];
     mockApi({
       ...signedIn(superAdmin()),
+      'GET /admin/place-suggestions': () => ok(page([])),
       [`GET /admin/place-suggestions/${item.id}`]: () => ok(item),
       [`POST /admin/place-suggestions/${item.id}/decision`]: (_url, init) => {
         const headers = new Headers(init.headers);
@@ -62,7 +63,7 @@ describe('Place Suggestions moderation (ADM-13, ADM-14)', () => {
 
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Duyệt đề xuất' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: 'Xác nhận duyệt đề xuất' });
     await user.click(within(dialog).getByRole('button', { name: 'Xác nhận duyệt' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
@@ -74,6 +75,7 @@ describe('Place Suggestions moderation (ADM-13, ADM-14)', () => {
     const item = makeSuggestion();
     mockApi({
       ...signedIn(superAdmin()),
+      'GET /admin/place-suggestions': () => ok(page([])),
       [`GET /admin/place-suggestions/${item.id}`]: () => ok(item),
       [`POST /admin/place-suggestions/${item.id}/decision`]: () =>
         fail(409, 'VERSION_CONFLICT', 'Đề xuất đã được xử lý bởi quản trị viên khác.'),
@@ -84,7 +86,7 @@ describe('Place Suggestions moderation (ADM-13, ADM-14)', () => {
 
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Từ chối' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: 'Từ chối đề xuất' });
     await user.type(within(dialog).getByLabelText(/Lý do từ chối/i), 'ngan');
     await user.click(within(dialog).getByRole('button', { name: 'Xác nhận từ chối' }));
     expect(within(dialog).getByText(/tối thiểu 10 ký tự/i)).toBeInTheDocument();
@@ -102,6 +104,7 @@ describe('Place Suggestions moderation (ADM-13, ADM-14)', () => {
     const item = makeSuggestion();
     mockApi({
       ...signedIn(readOnly),
+      'GET /admin/place-suggestions': () => ok(page([])),
       [`GET /admin/place-suggestions/${item.id}`]: () => ok(item),
     });
 
@@ -109,5 +112,55 @@ describe('Place Suggestions moderation (ADM-13, ADM-14)', () => {
     await screen.findByRole('heading', { name: 'The Study Hub Q1' });
     expect(screen.queryByRole('button', { name: 'Duyệt đề xuất' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Từ chối' })).not.toBeInTheDocument();
+  });
+
+  it('displays proposed space photos and exact map location on CREATE suggestion detail and approve dialog', async () => {
+    const photoUrl = '/api/v1/places/media/65f000000000000000000701';
+    const item = makeSuggestion({
+      type: 'CREATE',
+      placeId: undefined,
+      placeName: 'Góc Học Yên Xá',
+      changes: undefined,
+      proposedPlace: {
+        name: 'Góc Học Yên Xá',
+        category: 'CAFE',
+        address: {
+          line1: '48A1 ngõ 123 Yên Xá',
+          wardCode: '00643',
+          provinceCode: '01',
+          countryCode: 'VN',
+          displayText: '48A1 ngõ 123 Yên Xá, Phường Thanh Liệt, Thành phố Hà Nội',
+        },
+        location: { lat: 20.971234, lng: 105.798765 },
+        imageFileIds: ['65f000000000000000000701'],
+        coverFileId: '65f000000000000000000701',
+        origin: 'USER_SUGGESTION',
+      },
+      proposedImages: [
+        {
+          fileId: '65f000000000000000000701',
+          url: photoUrl,
+          alt: 'Bàn học yên tĩnh',
+          sortOrder: 0,
+          isCover: true,
+        },
+      ],
+    });
+    mockApi({
+      ...signedIn(superAdmin()),
+      'GET /admin/place-suggestions': () => ok(page([])),
+      [`GET /admin/place-suggestions/${item.id}`]: () => ok(item),
+    });
+
+    renderApp(`/place-suggestions/${item.id}`);
+    expect(await screen.findByText('Hình ảnh không gian đề xuất (1)')).toBeInTheDocument();
+    expect(screen.getByText('Vị trí chính xác trên bản đồ')).toBeInTheDocument();
+    expect(screen.getByText('Ảnh bìa')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Bàn học yên tĩnh' })).toHaveAttribute('src', photoUrl);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Duyệt đề xuất' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xác nhận duyệt đề xuất' });
+    expect(within(dialog).getByRole('img', { name: 'Bàn học yên tĩnh' })).toHaveAttribute('src', photoUrl);
   });
 });

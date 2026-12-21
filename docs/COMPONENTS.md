@@ -15,18 +15,23 @@ import { usePagedQuery, useApiQuery, queryKeys } from '../../shared/query';
 | `AppText` | Mọi chữ | `variant`: hero, title, heading, body, caption, label; `muted` |
 | `Button` | Mọi nút | `variant`: primary, secondary, ghost, **danger**; có `loading`, `disabled` |
 | `TextField` | Ô nhập | Có `label`, `error`, `hint`; truyền tiếp mọi prop của `TextInput` |
+| `FormError` | Lỗi chung của form | `<FormError>{submit.message}</FormError>`; không có lỗi thì không vẽ gì. Lỗi theo trường dùng prop `error` của ô nhập |
 | `SwitchRow` | Bật/tắt một cài đặt | Lưu ngay khi gạt; xem `useRemoteSettings` |
 | `Checkbox` | Chọn nhiều, ô "tôi đồng ý" | Có `error` |
 | `SelectField` | Chọn **một** trong danh sách **ngắn** (≤ ~10) | Danh sách mở ngay dưới ô. Danh sách dài/tìm kiếm (trường, tỉnh) làm thành màn riêng như U07/U08 |
+| `SelectableRow` | Dòng chọn trong màn/modal chọn | `role`: button, radio, checkbox; có `description`, `disabled`; `trailing` thay dấu tích |
 | `Chip` | Bộ lọc, thẻ | Có `selected` + `onPress` là nút; không có là nhãn tĩnh |
 | `Avatar` | Ảnh người dùng | Ảnh → chữ cái đầu → biểu tượng |
 | `Card`, `Screen` | Khối nội dung, khung màn hình | `Screen` lo safe area và cuộn |
 | `MenuGroup` + `MenuRow` | Danh sách dòng bấm được | Dùng ở Cá nhân, Cài đặt |
+| `ModalTopBar` | Thanh cố định trên danh sách trong modal | Ô tìm, bộ lọc, nút chính; lề ngang khớp `PagedList` |
 | `EmptyState`, `ErrorState`, `LoadingState` | Trạng thái rỗng, lỗi, đang tải | |
 | `PagedList` | **Màn danh sách có phân trang** | Xử lý đủ: tải lần đầu, lỗi + thử lại, rỗng, kéo làm mới, tải thêm, lỗi trang kế |
 | `UploadPicker` + `ProgressBar` | Chọn và tải ảnh/tệp | Xem mục "Tải tệp" |
 | `useToast()` | Thông báo ngắn | `toast('Đã lưu.')` |
 | `useConfirm()` | Hộp xác nhận | Xem bên dưới |
+
+Component riêng của địa điểm nằm ở `features/places/components`: `PlaceCard`, `MapCanvas`, `LocationButton` (hiện khu vực đang chọn, bấm để mở U09).
 
 ### Hộp xác nhận
 

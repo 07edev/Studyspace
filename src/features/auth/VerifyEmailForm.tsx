@@ -2,8 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSessionManager } from '../../shared/auth/AuthProvider';
-import { colors } from '../../shared/theme/tokens';
-import { AppText, Button, TextField, useToast } from '../../shared/ui';
+import { AppText, Button, FormError, TextField, useToast } from '../../shared/ui';
 import { authApi } from './authApi';
 import { useCountdown, useDirtyGuard, useSubmit } from './formHooks';
 
@@ -76,17 +75,9 @@ export function VerifyEmailForm({
         onSubmitEditing={onVerify}
         error={local ?? submit.fields.otp}
       />
-      {submit.message && (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-          {submit.message}
-        </AppText>
-      )}
+      <FormError>{submit.message}</FormError>
       <Button title="Xác minh" onPress={onVerify} loading={submit.pending} />
-      {resend.message && (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-          {resend.message}
-        </AppText>
-      )}
+      <FormError>{resend.message}</FormError>
       <Button
         variant="ghost"
         title={cooldown.left > 0 ? `Gửi lại mã sau ${cooldown.left}s` : 'Gửi lại mã'}
@@ -100,5 +91,4 @@ export function VerifyEmailForm({
 const styles = StyleSheet.create({
   form: { gap: 16 },
   bold: { fontWeight: '700' },
-  error: { color: colors.error },
 });

@@ -5,7 +5,7 @@ import { EmptyState, ErrorState, LoadingState } from './states';
 
 export type Column<T> = {
   key: string;
-  header: string;
+  header: ReactNode;
   render: (row: T) => ReactNode;
   // Optional fixed width, e.g. '120px'.
   width?: string;
@@ -24,7 +24,7 @@ type QueryLike<T> = {
  * the empty list, so screens only describe their columns.
  */
 export function DataTable<T>({
-  query, columns, rowKey, emptyTitle = 'Chưa có dữ liệu', emptyDescription, page, onPageChange, caption,
+  query, columns, rowKey, emptyTitle = 'Chưa có dữ liệu', emptyDescription, page, onPageChange, caption, onRowClick,
 }: {
   query: QueryLike<T>;
   columns: Column<T>[];
@@ -34,6 +34,8 @@ export function DataTable<T>({
   page: number;
   onPageChange: (page: number) => void;
   caption: string;
+  // Mouse shortcut for the row's main action. Keep a button in the row for keyboard users.
+  onRowClick?: (row: T) => void;
 }) {
   const { data } = query;
   if (query.isPending) return <LoadingState />;
@@ -55,7 +57,14 @@ export function DataTable<T>({
           </thead>
           <tbody>
             {data.items.map(row => (
-              <tr key={rowKey(row)}>
+              <tr
+                key={rowKey(row)}
+                className={onRowClick && 'row-click'}
+                onClick={onRowClick && (event => {
+                  const onControl = (event.target as HTMLElement).closest('a,button,input,select,textarea,label');
+                  if (!onControl && !window.getSelection()?.toString()) onRowClick(row);
+                })}
+              >
                 {columns.map(c => (
                   <td key={c.key}>{c.render(row)}</td>
                 ))}

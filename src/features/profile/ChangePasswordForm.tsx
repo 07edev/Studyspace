@@ -2,8 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
-import { colors } from '../../shared/theme/tokens';
-import { AppText, Button, TextField, useToast } from '../../shared/ui';
+import { AppText, Button, FormError, TextField, useToast } from '../../shared/ui';
 import { useDirtyGuard, useSubmit } from '../auth/formHooks';
 import { PASSWORD_HINT, passwordIssue } from '../auth/RegisterForm';
 import { profileApi } from './profileApi';
@@ -93,11 +92,7 @@ export function ChangePasswordForm() {
         onSubmitEditing={onSubmit}
         error={local.confirmPassword ?? submit.fields.confirmPassword}
       />
-      {submit.message && (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-          {submit.message}
-        </AppText>
-      )}
+      <FormError>{submit.message}</FormError>
       <Button title="Đổi mật khẩu" onPress={onSubmit} loading={submit.pending} />
     </View>
   );
@@ -105,5 +100,4 @@ export function ChangePasswordForm() {
 
 const styles = StyleSheet.create({
   form: { gap: 16 },
-  error: { color: colors.error },
 });

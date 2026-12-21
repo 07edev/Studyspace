@@ -2,8 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSessionManager } from '../../shared/auth/AuthProvider';
-import { colors } from '../../shared/theme/tokens';
-import { AppText, Button, TextField, useToast } from '../../shared/ui';
+import { AppText, Button, FormError, TextField, useToast } from '../../shared/ui';
 import { authApi } from './authApi';
 import { EMAIL_PATTERN, useCountdown, useDirtyGuard, useSubmit } from './formHooks';
 import { PASSWORD_HINT, passwordIssue } from './RegisterForm';
@@ -143,11 +142,9 @@ export function ForgotPasswordFlow() {
           />
         </>
       )}
-      {submit.message && (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-          {expired ? `${submit.message} Vui lòng yêu cầu mã mới.` : submit.message}
-        </AppText>
-      )}
+      <FormError>
+        {submit.message && (expired ? `${submit.message} Vui lòng yêu cầu mã mới.` : submit.message)}
+      </FormError>
       {expired && (
         <Button
           variant="secondary"
@@ -195,5 +192,4 @@ export function ForgotPasswordFlow() {
 const styles = StyleSheet.create({
   form: { gap: 16 },
   bold: { fontWeight: '700' },
-  error: { color: colors.error },
 });

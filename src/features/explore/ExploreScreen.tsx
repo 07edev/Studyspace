@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowUpDown, List, Map as MapIcon, MapPin, SlidersHorizontal } from 'lucide-react-native';
+import { ArrowUpDown, List, Map as MapIcon, SlidersHorizontal } from 'lucide-react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSession } from '../../shared/auth/AuthProvider';
 import type { Page } from '../../shared/contracts/api';
@@ -9,6 +9,7 @@ import type { Place, PlaceCategory, PlaceMapFeature } from '../../shared/contrac
 import { queryKeys, useApiQuery, usePagedQuery, withQuery } from '../../shared/query';
 import { colors, radii } from '../../shared/theme/tokens';
 import { AppText, Chip, ErrorState, LoadingState, PagedList, TextField } from '../../shared/ui';
+import { LocationButton } from '../places/components/LocationButton';
 import { MapCanvas } from '../places/components/MapCanvas';
 import { PlaceCard } from '../places/components/PlaceCard';
 import { useExplore } from '../places/ExploreContext';
@@ -94,19 +95,10 @@ export function ExploreScreen() {
       <View style={styles.titleRow}>
         <View style={styles.grow}>
           <AppText variant="title">Khám phá</AppText>
-          <Pressable
-            accessibilityRole="button"
+          <LocationButton
+            placeholder="Toàn quốc · Chọn khu vực"
             accessibilityLabel="Chọn khu vực tìm kiếm"
-            style={styles.locationBtn}
-            onPress={() => open({ name: 'location-picker' })}
-          >
-            <MapPin size={14} color={colors.primary} />
-            <AppText variant="caption" style={styles.locationText}>
-              {location.wardName
-                ? `${location.wardName}, ${location.provinceName}`
-                : location.provinceName ?? 'Toàn quốc · Chọn khu vực'}
-            </AppText>
-          </Pressable>
+          />
         </View>
         <View style={styles.modeToggle}>
           <Pressable
@@ -223,8 +215,6 @@ const styles = StyleSheet.create({
   mapScreen: { flex: 1, padding: 20, gap: 12 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   grow: { flex: 1, gap: 4 },
-  locationBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
-  locationText: { color: colors.primary, fontWeight: '600' },
   modeToggle: {
     flexDirection: 'row',
     borderRadius: radii.sm,

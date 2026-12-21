@@ -46,6 +46,9 @@ export const queryKeys = {
     detail: (id: string) => ['places', 'detail', id] as const,
     history: (id: string) => ['places', 'history', id] as const,
     candidates: (filters: object) => ['places', 'candidates', filters] as const,
+    providersHealth: ['places', 'providers-health'] as const,
+    sourceAnalytics: ['places', 'source-analytics'] as const,
+    importJobs: ['places', 'import-jobs'] as const,
   },
   placeAttributes: {
     all: ['placeAttributes'] as const,

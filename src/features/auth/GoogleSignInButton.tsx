@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSessionManager } from '../../shared/auth/AuthProvider';
 import { colors } from '../../shared/theme/tokens';
-import { AppText, Button, useToast } from '../../shared/ui';
+import { AppText, Button, FormError, useToast } from '../../shared/ui';
 import { authApi } from './authApi';
 import { useSubmit } from './formHooks';
 import { requestGoogleIdToken } from './googleSignIn';
@@ -42,11 +42,7 @@ export function GoogleSignInButton({ onAuthenticated }: { onAuthenticated: () =>
         </AppText>
         <View style={styles.line} />
       </View>
-      {submit.message && (
-        <AppText accessibilityLiveRegion="polite" variant="caption" style={styles.error}>
-          {submit.message}
-        </AppText>
-      )}
+      <FormError>{submit.message}</FormError>
       <Button
         variant="secondary"
         title="Tiếp tục với Google"
@@ -61,5 +57,4 @@ const styles = StyleSheet.create({
   wrap: { gap: 12 },
   divider: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   line: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
-  error: { color: colors.error },
 });
