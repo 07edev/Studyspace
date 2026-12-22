@@ -28,6 +28,8 @@ export type ModalRoute =
       resendIn?: number;
     }
   | { name: 'session-ended'; reason: 'expired' | 'suspended' }
+  /** Thông điệp trong hộp quà của ông già Noel (giao diện sự kiện Noel). */
+  | { name: 'noel-gift'; message: string }
   | { name: 'auth-required'; reason: string }
   | { name: 'feature'; feature: FeatureId }
   | { name: 'post-editor'; postId?: string }

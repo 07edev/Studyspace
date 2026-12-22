@@ -13,7 +13,7 @@ import type { SessionManager } from '../shared/auth/sessionManager';
 import { QueryProvider } from '../shared/query';
 import { openRealtimeSocket, RealtimeSync } from '../shared/realtime/RealtimeSync';
 import type { RealtimeSocket } from '../shared/realtime/realtimeClient';
-import { SeasonProvider, Snowfall } from '../shared/theme/noel';
+import { SantaFlyby, SeasonProvider, Snowfall } from '../shared/theme/noel';
 import { colors } from '../shared/theme/tokens';
 import { ConfirmProvider, LoadingState, Screen, ToastProvider } from '../shared/ui';
 
@@ -52,6 +52,8 @@ export default function StudySpaceApp({
                   <ModalCoordinator>
                     <AuthGateProvider>
                       <Shell />
+                      {/* Trong ModalCoordinator để mở thông điệp quà bằng modal và chờ modal khác đóng. */}
+                      <SantaFlyby />
                     </AuthGateProvider>
                   </ModalCoordinator>
                 </ConfirmProvider>
