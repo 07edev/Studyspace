@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Linking, View } from 'react-native';
 import { ApiError } from '../../shared/api/client';
+import { resolveApiUrl } from '../../shared/config';
 import { useSessionManager } from '../../shared/auth/AuthProvider';
 import { usePagedQuery, useQueryClient } from '../../shared/query';
 import { AppText, Button, Card, EmptyState, TextField, UploadPicker, useToast } from '../../shared/ui';
@@ -125,7 +126,7 @@ export function MyReportsModal() {
   const openEvidence = async (fileId: string) => {
     try {
       const access = await manager.request<FileAccess>(`/files/${fileId}/access`);
-      await Linking.openURL(access.url);
+      await Linking.openURL(resolveApiUrl(access.url));
     } catch (error) {
       toast(errorMessage(error));
     }
