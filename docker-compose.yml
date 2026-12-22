@@ -1,0 +1,57 @@
+# StudySpace dev stack.
+#   Chỉ MongoDB (backend chạy ngoài Docker bằng npm run start:dev):  docker compose up -d mongo
+#   MongoDB + backend trong Docker:                                 docker compose up -d --build
+# Backend ngoài Docker dùng MONGODB_URI=mongodb://127.0.0.1:27017/studyspace (backend/.env).
+name: studyspace
+
+services:
+  mongo:
+    image: mongo:7
+    container_name: studyspace-mongo
+    # Replica set 1 node: bắt buộc cho transaction (place-suggestions).
+    command: ['--replSet', 'rs0', '--bind_ip_all']
+    ports:
+      - '27017:27017'
+    volumes:
+      - studyspace-mongo:/data/db
+    # Healthcheck tự rs.initiate lần đầu. Host member là 127.0.0.1:27017 để backend chạy trên máy
+    # (ngoài Docker) kết nối bằng MONGODB_URI=mongodb://127.0.0.1:27017/studyspace.
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27017'}]}).ok }"
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    container_name: studyspace-backend
+    depends_on:
+      mongo:
+        condition: service_healthy
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      # Trong container, 127.0.0.1 là chính container backend, nên trỏ tới service "mongo".
+      # directConnection=true bỏ qua host 127.0.0.1 mà replica set quảng bá.
+      MONGODB_URI: mongodb://mongo:27017/studyspace?directConnection=true
+      PORT: '3000'
+      FILE_LOCAL_DIR: /app/.uploads
+    ports:
+      - '3000:3000'
+    volumes:
+      - studyspace-uploads:/app/.uploads
+    restart: unless-stopped
+
+volumes:
+  studyspace-mongo:
+    # Cùng tên volume với lệnh docker run trong docs/MONGODB_SETUP.md để giữ dữ liệu cũ.
+    name: studyspace-mongo
+  studyspace-uploads:
