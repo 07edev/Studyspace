@@ -51,6 +51,11 @@ export type AppConfig = {
   otpCooldownSeconds: number;
   googleClientIds: string[];
   brevo?: BrevoConfig;
+  /**
+   * Địa chỉ công khai của API (không có /api/v1), dùng làm link ảnh động đầu email:
+   * `${mailPublicBaseUrl}/api/v1/mail-assets/banner.gif`. Trống thì email dùng huy hiệu chữ.
+   */
+  mailPublicBaseUrl?: string;
   files?: FileStorageConfig;
   disableRateLimit: boolean;
   corsOrigins: string[];
@@ -157,6 +162,12 @@ export function loadConfig(
     otpCooldownSeconds: int(env.OTP_COOLDOWN_SECONDS, 60),
     googleClientIds: list(env.GOOGLE_CLIENT_IDS),
     brevo,
+    mailPublicBaseUrl: (() => {
+      const raw = env.MAIL_PUBLIC_BASE_URL?.trim().replace(/\/+$/, '');
+      if (!raw) return undefined;
+      if (!/^https?:\/\//i.test(raw)) throw new Error('MAIL_PUBLIC_BASE_URL must be an http(s) URL');
+      return raw;
+    })(),
     files,
     // Only honoured outside production so it cannot be left on by mistake.
     disableRateLimit: env.RATE_LIMIT_DISABLED === 'true' && nodeEnv !== 'production',

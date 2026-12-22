@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_CONFIG, type AppConfig } from '../../config/configuration';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { MailAssetsController } from './mail-assets.controller';
 import { GoogleLibVerifier, GoogleTokenVerifier } from './google-verifier';
 import { BrevoMailService, MailService, TestMailService } from './mail.service';
 import { OtpService } from './otp.service';
@@ -9,7 +10,7 @@ import { PasswordService } from './password.service';
 import { SessionService } from './session.service';
 
 @Module({
-  controllers: [AuthController],
+  controllers: [AuthController, MailAssetsController],
   providers: [
     AuthService,
     PasswordService,

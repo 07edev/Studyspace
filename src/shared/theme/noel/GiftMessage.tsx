@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { X } from 'lucide-react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
@@ -7,6 +7,8 @@ import { useReduceMotion } from './useReduceMotion';
 
 const BAND_H = 128;
 const GIFT_W = 64;
+/** Dự phòng nếu callback hoạt ảnh không chạy: chuỗi mở quà dài khoảng 1,5–2 giây. */
+const REVEAL_FALLBACK_MS = 3000;
 const CONFETTI_COLORS = [noelAccents.red, noelAccents.gold, '#2E8B57', '#2F6FA3', '#F28AB2', '#FFFFFF'];
 const SPARKLES = [
   { left: 28, top: 26, size: 14, phase: 0 },
@@ -44,7 +46,7 @@ const makeConfetti = (count: number): Piece[] =>
 
 /**
  * Modal "Quà từ ông già Noel" (ModalHost vẽ ở kiểu `bare`: không có thanh tiêu đề chung).
- * Chỉ có nút X; không tự đóng. Hiệu ứng: thẻ nảy lên, hộp quà rơi xuống rồi bật nắp, pháo giấy tung ra,
+ * Chỉ có nút X, chỉ hiện sau khi thông điệp đã mở xong; không tự đóng, không đóng bằng chạm nền hay nút Back. Hiệu ứng: thẻ nảy lên, hộp quà rơi xuống rồi bật nắp, pháo giấy tung ra,
  * thông điệp trượt lên, sao lấp lánh và vòng sáng nhịp nhàng. Tắt hết khi bật "Giảm chuyển động".
  */
 export function NoelGiftMessage({ message, onClose }: { message: string; onClose: () => void }) {
@@ -57,12 +59,15 @@ export function NoelGiftMessage({ message, onClose }: { message: string; onClose
   const pulse = useRef(new Animated.Value(0)).current;
   const twinkle = useRef(new Animated.Value(0)).current;
   const confetti = useMemo(() => makeConfetti(16), []);
+  // Chỉ cho đóng khi thông điệp đã mở xong (hộp quà bật nắp và chữ hiện ra).
+  const [revealed, setRevealed] = useState(false);
 
   useEffect(() => {
     const all = [intro, drop, lid, burst, text];
     if (reduceMotion) {
       all.forEach(v => v.setValue(1));
       burst.setValue(0); // không tung pháo giấy
+      setRevealed(true);
       return;
     }
     const native = { useNativeDriver: true } as const;
@@ -86,9 +91,16 @@ export function NoelGiftMessage({ message, onClose }: { message: string; onClose
       ),
       Animated.loop(Animated.timing(twinkle, { toValue: 1, duration: 1800, easing: Easing.linear, ...native })),
     ]);
-    opening.start();
+    setRevealed(false);
+    // Thông điệp hiện xong (dù hoạt ảnh bị ngắt) thì mới hiện nút đóng.
+    const revealTimer = setTimeout(() => setRevealed(true), REVEAL_FALLBACK_MS);
+    opening.start(() => {
+      clearTimeout(revealTimer);
+      setRevealed(true);
+    });
     loops.start();
     return () => {
+      clearTimeout(revealTimer);
       opening.stop();
       loops.stop();
     };
@@ -144,16 +156,18 @@ export function NoelGiftMessage({ message, onClose }: { message: string; onClose
         })}
         <Text style={styles.kicker}>Giáng sinh an lành</Text>
         <Text style={styles.title}>Quà từ ông già Noel</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Đóng"
-          testID="noel-gift-close"
-          hitSlop={8}
-          onPress={onClose}
-          style={({ pressed }) => [styles.close, pressed && styles.closePressed]}
-        >
-          <X size={20} color="#FFFFFF" strokeWidth={2.6} />
-        </Pressable>
+        {revealed && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Đóng"
+            testID="noel-gift-close"
+            hitSlop={8}
+            onPress={onClose}
+            style={({ pressed }) => [styles.close, pressed && styles.closePressed]}
+          >
+            <X size={20} color="#FFFFFF" strokeWidth={2.6} />
+          </Pressable>
+        )}
       </View>
 
       {/* Hộp quà nằm giữa ranh giới dải đầu và thân thẻ */}
