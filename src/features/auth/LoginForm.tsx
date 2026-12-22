@@ -2,29 +2,45 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSessionManager } from '../../shared/auth/AuthProvider';
-import { AppText, Button, FormError, TextField, useToast } from '../../shared/ui';
+import {
+  AppText,
+  Button,
+  FormError,
+  TextField,
+  useToast,
+} from '../../shared/ui';
 import { authApi } from './authApi';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { EMAIL_PATTERN, useDirtyGuard, useSubmit } from './formHooks';
 
 // U03 - Dang nhap
-export function LoginForm({ onAuthenticated }: { onAuthenticated: () => void }) {
+export function LoginForm({
+  onAuthenticated,
+  initialEmail = '',
+}: {
+  onAuthenticated: () => void;
+  initialEmail?: string;
+}) {
   const session = useSessionManager();
   const api = useMemo(() => authApi(session), [session]);
   const { open, close, setDirty } = useModal();
   const toast = useToast();
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [password, setPassword] = useState('');
   const [local, setLocal] = useState<Record<string, string>>({});
   const submit = useSubmit();
-  useDirtyGuard(email !== '' || password !== '');
+  const busy = submit.pending || googleBusy;
+  useDirtyGuard(email !== initialEmail || password !== '' || busy);
 
   const goTo = (route: Parameters<typeof open>[0]) => {
+    if (busy) return;
     setDirty(false);
     open(route);
   };
 
   const onSubmit = async () => {
+    if (busy) return;
     const errors: Record<string, string> = {};
     if (!EMAIL_PATTERN.test(email.trim())) {
       errors.email = 'Email không hợp lệ.';
@@ -53,11 +69,18 @@ export function LoginForm({ onAuthenticated }: { onAuthenticated: () => void }) 
   const unverified = submit.error?.code === 'EMAIL_NOT_VERIFIED';
   return (
     <View style={styles.form}>
-      <AppText muted>Đăng nhập để lưu nơi học yêu thích và quản lý đóng góp.</AppText>
+      <AppText muted>
+        Đăng nhập để lưu nơi học yêu thích và quản lý đóng góp.
+      </AppText>
       <TextField
         label="Email"
         value={email}
-        onChangeText={setEmail}
+        onChangeText={value => {
+          setEmail(value);
+          setLocal({});
+          submit.clear();
+        }}
+        editable={!busy}
         keyboardType="email-address"
         autoCapitalize="none"
         autoCorrect={false}
@@ -69,7 +92,12 @@ export function LoginForm({ onAuthenticated }: { onAuthenticated: () => void }) 
       <TextField
         label="Mật khẩu"
         value={password}
-        onChangeText={setPassword}
+        onChangeText={value => {
+          setPassword(value);
+          setLocal({});
+          submit.clear();
+        }}
+        editable={!busy}
         secureTextEntry
         autoCapitalize="none"
         autoComplete="current-password"
@@ -79,24 +107,42 @@ export function LoginForm({ onAuthenticated }: { onAuthenticated: () => void }) 
         error={local.password ?? submit.fields.password}
       />
       <FormError>{submit.message}</FormError>
-      <Button title="Đăng nhập" onPress={onSubmit} loading={submit.pending} />
-      <GoogleSignInButton onAuthenticated={onAuthenticated} />
+      <Button
+        title="Đăng nhập"
+        onPress={onSubmit}
+        loading={submit.pending}
+        disabled={googleBusy}
+      />
       {unverified && (
         <Button
           title="Xác minh email"
           variant="secondary"
-          onPress={() => goTo({ name: 'auth', mode: 'verify', email: email.trim() })}
+          disabled={busy}
+          onPress={() =>
+            goTo({ name: 'auth', mode: 'verify', email: email.trim() })
+          }
         />
       )}
       <Button
         variant="ghost"
         title="Quên mật khẩu?"
-        onPress={() => goTo({ name: 'auth', mode: 'forgot' })}
+        disabled={busy}
+        onPress={() =>
+          goTo({ name: 'auth', mode: 'forgot', email: email.trim() })
+        }
+      />
+      <GoogleSignInButton
+        onAuthenticated={onAuthenticated}
+        disabled={submit.pending}
+        onBusyChange={setGoogleBusy}
       />
       <Button
         variant="ghost"
         title="Chưa có tài khoản? Đăng ký"
-        onPress={() => goTo({ name: 'auth', mode: 'register' })}
+        disabled={busy}
+        onPress={() =>
+          goTo({ name: 'auth', mode: 'register', email: email.trim() })
+        }
       />
     </View>
   );

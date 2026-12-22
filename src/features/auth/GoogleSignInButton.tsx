@@ -9,7 +9,15 @@ import { useSubmit } from './formHooks';
 import { requestGoogleIdToken } from './googleSignIn';
 
 // U03 - "Tiep tuc voi Google": the same session result as email login.
-export function GoogleSignInButton({ onAuthenticated }: { onAuthenticated: () => void }) {
+export function GoogleSignInButton({
+  onAuthenticated,
+  disabled,
+  onBusyChange,
+}: {
+  onAuthenticated: () => void;
+  disabled?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+}) {
   const session = useSessionManager();
   const api = useMemo(() => authApi(session), [session]);
   const { close, setDirty } = useModal();
@@ -17,6 +25,8 @@ export function GoogleSignInButton({ onAuthenticated }: { onAuthenticated: () =>
   const submit = useSubmit();
 
   const onPress = async () => {
+    if (disabled || submit.pending) return;
+    onBusyChange?.(true);
     const done = await submit.run(async () => {
       const idToken = await requestGoogleIdToken();
       if (!idToken) {
@@ -25,6 +35,7 @@ export function GoogleSignInButton({ onAuthenticated }: { onAuthenticated: () =>
       await session.startSession(await api.loginWithGoogle(idToken));
       return true;
     });
+    onBusyChange?.(false);
     if (done) {
       setDirty(false);
       close();
@@ -48,6 +59,7 @@ export function GoogleSignInButton({ onAuthenticated }: { onAuthenticated: () =>
         title="Tiếp tục với Google"
         onPress={onPress}
         loading={submit.pending}
+        disabled={disabled}
       />
     </View>
   );
@@ -56,5 +68,9 @@ export function GoogleSignInButton({ onAuthenticated }: { onAuthenticated: () =>
 const styles = StyleSheet.create({
   wrap: { gap: 12 },
   divider: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  line: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
+  line: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.border,
+  },
 });

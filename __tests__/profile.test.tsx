@@ -482,8 +482,8 @@ describe('sign out (U52)', () => {
     expect(calls.some(c => c.path === '/auth/logout')).toBe(false);
     await press('Ở lại');
     expect(session.getState().status).toBe('authenticated');
-    await openSettings();
-    await press('Đăng xuất');
+    await openProfileTab();
+    await pressRow('Đăng xuất');
     await press('Đăng xuất');
     expect(calls.some(c => c.path === '/auth/logout')).toBe(true);
     expect(storage.peek()).toBeNull();

@@ -7,31 +7,56 @@ import { authApi } from './authApi';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { EMAIL_PATTERN, useDirtyGuard, useSubmit } from './formHooks';
 
-export const PASSWORD_HINT = 'Tối thiểu 10 ký tự, gồm chữ hoa, chữ thường và chữ số.';
+export const PASSWORD_HINT =
+  'Tối thiểu 10 ký tự, gồm chữ hoa, chữ thường và chữ số.';
 export const passwordIssue = (value: string) =>
-  value.length >= 10 && /[A-Z]/.test(value) && /[a-z]/.test(value) && /[0-9]/.test(value)
+  value.length >= 10 &&
+  /[A-Z]/.test(value) &&
+  /[a-z]/.test(value) &&
+  /[0-9]/.test(value)
     ? undefined
     : PASSWORD_HINT;
 
 // U01 - Dang ky
-export function RegisterForm({ onAuthenticated }: { onAuthenticated: () => void }) {
+export function RegisterForm({
+  onAuthenticated,
+  initialEmail = '',
+}: {
+  onAuthenticated: () => void;
+  initialEmail?: string;
+}) {
   const session = useSessionManager();
   const api = useMemo(() => authApi(session), [session]);
   const { open, setDirty } = useModal();
   const [form, setForm] = useState({
     displayName: '',
-    email: '',
+    email: initialEmail,
     phone: '',
     password: '',
     confirmPassword: '',
   });
   const [local, setLocal] = useState<Record<string, string>>({});
   const submit = useSubmit();
-  const set = (key: keyof typeof form) => (value: string) =>
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const busy = submit.pending || googleBusy;
+  const set = (key: keyof typeof form) => (value: string) => {
     setForm(prev => ({ ...prev, [key]: value }));
-  useDirtyGuard(Object.values(form).some(value => value !== ''));
+    setLocal(prev => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    submit.clear();
+  };
+  useDirtyGuard(
+    busy ||
+      Object.entries(form).some(
+        ([key, value]) => value !== (key === 'email' ? initialEmail : ''),
+      ),
+  );
 
   const onSubmit = async () => {
+    if (busy) return;
     const errors: Record<string, string> = {};
     if (form.displayName.trim().length < 2) {
       errors.displayName = 'Tên hiển thị cần tối thiểu 2 ký tự.';
@@ -62,7 +87,13 @@ export function RegisterForm({ onAuthenticated }: { onAuthenticated: () => void 
     if (result) {
       // Server time vs device clock can differ; never show an absurd countdown.
       const resendIn = result.resendAvailableAt
-        ? Math.min(60, Math.max(0, (Date.parse(result.resendAvailableAt) - Date.now()) / 1000))
+        ? Math.min(
+            60,
+            Math.max(
+              0,
+              (Date.parse(result.resendAvailableAt) - Date.now()) / 1000,
+            ),
+          )
         : 60;
       setDirty(false);
       open({ name: 'auth', mode: 'verify', email: result.email, resendIn });
@@ -72,10 +103,13 @@ export function RegisterForm({ onAuthenticated }: { onAuthenticated: () => void 
   const error = (key: keyof typeof form) => local[key] ?? submit.fields[key];
   return (
     <View style={styles.form}>
-      <AppText muted>Tạo tài khoản để lưu nơi học, chia sẻ tài liệu và tham gia cộng đồng.</AppText>
+      <AppText muted>
+        Tạo tài khoản để lưu nơi học, chia sẻ tài liệu và tham gia cộng đồng.
+      </AppText>
       <TextField
         label="Tên hiển thị"
         value={form.displayName}
+        editable={!busy}
         onChangeText={set('displayName')}
         autoComplete="name"
         textContentType="name"
@@ -84,6 +118,7 @@ export function RegisterForm({ onAuthenticated }: { onAuthenticated: () => void 
       <TextField
         label="Email"
         value={form.email}
+        editable={!busy}
         onChangeText={set('email')}
         keyboardType="email-address"
         autoCapitalize="none"
@@ -95,6 +130,7 @@ export function RegisterForm({ onAuthenticated }: { onAuthenticated: () => void 
       <TextField
         label="Số điện thoại (không bắt buộc)"
         value={form.phone}
+        editable={!busy}
         onChangeText={set('phone')}
         keyboardType="phone-pad"
         autoComplete="tel"
@@ -104,6 +140,7 @@ export function RegisterForm({ onAuthenticated }: { onAuthenticated: () => void 
       <TextField
         label="Mật khẩu"
         value={form.password}
+        editable={!busy}
         onChangeText={set('password')}
         secureTextEntry
         autoCapitalize="none"
@@ -115,6 +152,7 @@ export function RegisterForm({ onAuthenticated }: { onAuthenticated: () => void 
       <TextField
         label="Nhập lại mật khẩu"
         value={form.confirmPassword}
+        editable={!busy}
         onChangeText={set('confirmPassword')}
         secureTextEntry
         autoCapitalize="none"
@@ -124,14 +162,24 @@ export function RegisterForm({ onAuthenticated }: { onAuthenticated: () => void 
         error={error('confirmPassword')}
       />
       <FormError>{submit.message}</FormError>
-      <Button title="Tạo tài khoản" onPress={onSubmit} loading={submit.pending} />
-      <GoogleSignInButton onAuthenticated={onAuthenticated} />
+      <Button
+        title="Tạo tài khoản"
+        onPress={onSubmit}
+        loading={submit.pending}
+        disabled={googleBusy}
+      />
+      <GoogleSignInButton
+        onAuthenticated={onAuthenticated}
+        disabled={submit.pending}
+        onBusyChange={setGoogleBusy}
+      />
       <Button
         variant="ghost"
         title="Đã có tài khoản? Đăng nhập"
+        disabled={busy}
         onPress={() => {
           setDirty(false);
-          open({ name: 'auth', mode: 'login' });
+          open({ name: 'auth', mode: 'login', email: form.email.trim() });
         }}
       />
     </View>

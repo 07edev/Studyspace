@@ -2,7 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSessionManager } from '../../shared/auth/AuthProvider';
-import { AppText, Button, FormError, TextField, useToast } from '../../shared/ui';
+import {
+  AppText,
+  Button,
+  FormError,
+  TextField,
+  useToast,
+} from '../../shared/ui';
 import { authApi } from './authApi';
 import { useCountdown, useDirtyGuard, useSubmit } from './formHooks';
 
@@ -51,7 +57,8 @@ export function VerifyEmailForm({
   const onResend = async () => {
     const sent = await resend.run(
       () => api.resendEmailOtp(email),
-      error => error.retryAfterSeconds && cooldown.start(error.retryAfterSeconds),
+      error =>
+        error.retryAfterSeconds && cooldown.start(error.retryAfterSeconds),
     );
     if (sent) {
       cooldown.start(RESEND_SECONDS);
@@ -62,12 +69,18 @@ export function VerifyEmailForm({
   return (
     <View style={styles.form}>
       <AppText muted>
-        Chúng tôi đã gửi mã gồm 6 chữ số tới <AppText style={styles.bold}>{email}</AppText>. Mã có hiệu lực trong 5 phút.
+        Chúng tôi đã gửi mã gồm 6 chữ số tới{' '}
+        <AppText style={styles.bold}>{email}</AppText>. Mã có hiệu lực trong 5
+        phút.
       </AppText>
       <TextField
         label="Mã xác minh"
         value={otp}
-        onChangeText={value => setOtp(value.replace(/[^0-9]/g, '').slice(0, 6))}
+        onChangeText={value => {
+          setOtp(value.replace(/[^0-9]/g, '').slice(0, 6));
+          setLocal(undefined);
+          submit.clear();
+        }}
         keyboardType="number-pad"
         autoComplete="one-time-code"
         textContentType="oneTimeCode"
@@ -80,10 +93,21 @@ export function VerifyEmailForm({
       <FormError>{resend.message}</FormError>
       <Button
         variant="ghost"
-        title={cooldown.left > 0 ? `Gửi lại mã sau ${cooldown.left}s` : 'Gửi lại mã'}
+        title={
+          cooldown.left > 0 ? `Gửi lại mã sau ${cooldown.left}s` : 'Gửi lại mã'
+        }
         disabled={cooldown.left > 0}
         loading={resend.pending}
         onPress={onResend}
+      />
+      <Button
+        title="Quay lại đăng nhập"
+        variant="ghost"
+        disabled={submit.pending || resend.pending}
+        onPress={() => {
+          setDirty(false);
+          open({ name: 'auth', mode: 'login', email });
+        }}
       />
     </View>
   );

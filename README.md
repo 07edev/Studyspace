@@ -123,6 +123,8 @@ Xem `src/shared/config.ts` và [docs/MOBILE_BASE_VERIFICATION.md](docs/MOBILE_BA
 Đăng nhập Google cần emulator có **Google Play** (image `google_apis_playstore`) và email thử nằm trong **Test users**
 của project Google Cloud.
 
+Khi dùng chung cấu hình Backend, `GOOGLE_CLIENT_IDS` trong `backend/.env` phải chứa Web Client ID mà App dùng trong `src/shared/config.ts`. Có thể khai báo nhiều ID, phân cách bằng dấu phẩy như `.env.example`. Sau khi sửa `.env`, khởi động lại Backend. Các máy Android cần dùng đúng package `com.studyspace` và SHA-1 đã đăng ký trong dự án Google Cloud.
+
 ## Lỗi thường gặp
 
 | Lỗi | Cách xử lý |

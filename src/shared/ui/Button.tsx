@@ -40,6 +40,7 @@ export function Button({
       onPress={onPress}
       style={({ pressed }) => [
         styles.base,
+        !loading && !icon && styles.textOnly,
         styles[variant],
         style,
         unavailable && styles.disabled,
@@ -78,6 +79,9 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   primary: { backgroundColor: colors.primary },
+  // Give plain text buttons the full inner width instead of measuring text in a row.
+  // Android can clip the final word when the row uses intrinsic text width.
+  textOnly: { flexDirection: 'column', alignItems: 'stretch' },
   secondary: {
     backgroundColor: colors.primarySoft,
     borderWidth: 1,
@@ -86,7 +90,7 @@ const styles = StyleSheet.create({
   ghost: { backgroundColor: 'transparent' },
   danger: { backgroundColor: colors.error },
   white: { color: colors.surface },
-  label: {flexShrink: 1, textAlign: 'center'},
+  label: { flexShrink: 1, textAlign: 'center' },
   green: { color: colors.primary },
   disabled: { opacity: 0.45 },
   pressed: { opacity: 0.75 },

@@ -56,7 +56,6 @@ import type { ModalRoute, ModalSize } from './types';
 
 function presentation(
   route: ModalRoute,
-  signedIn: boolean,
 ): {
   title: string;
   size: ModalSize;
@@ -68,7 +67,7 @@ function presentation(
 } {
   switch (route.name) {
     case 'auth':
-      return { title: authTitles[route.mode], size: 'F' };
+      return { title: authTitles[route.mode], size: route.mode === 'register' ? 'F' : 'L' };
     case 'session-ended':
       return { title: 'Phiên đã kết thúc', size: 'C' };
     case 'noel-gift':
@@ -98,7 +97,7 @@ function presentation(
     case 'document-detail':
       return { title: 'Chi tiết tài liệu', size: 'L' };
     case 'settings':
-      return { title: 'Cài đặt', size: signedIn ? 'F' : 'L' };
+      return { title: 'Cài đặt', size: 'L' };
     case 'profile-edit':
       return {
         title: route.mode === 'complete' ? 'Hoàn thiện hồ sơ' : 'Chỉnh sửa hồ sơ',
@@ -357,7 +356,6 @@ export function ModalHost({
 }) {
   const { state, close, stay, discard } = useModal();
   const { request, answer } = useConfirmHost();
-  const session = useSession();
   // A question asked with useConfirm() while no modal is open (e.g. on a tab): ModalHost is the only
   // owner of native Modals, so it shows a compact one.
   if (!state.active) {
@@ -383,7 +381,7 @@ export function ModalHost({
     scrollable = true,
     bare = false,
     dismissible = true,
-  } = presentation(state.active, session.status === 'authenticated');
+  } = presentation(state.active);
   const dismiss = request ? () => answer(false) : state.pending ? stay : dismissible ? close : () => {};
   return (
     <Modal

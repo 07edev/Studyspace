@@ -2,22 +2,37 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSessionManager } from '../../shared/auth/AuthProvider';
-import { AppText, Button, FormError, TextField, useToast } from '../../shared/ui';
+import {
+  AppText,
+  Button,
+  FormError,
+  TextField,
+  useToast,
+} from '../../shared/ui';
 import { authApi } from './authApi';
-import { EMAIL_PATTERN, useCountdown, useDirtyGuard, useSubmit } from './formHooks';
+import {
+  EMAIL_PATTERN,
+  useCountdown,
+  useDirtyGuard,
+  useSubmit,
+} from './formHooks';
 import { PASSWORD_HINT, passwordIssue } from './RegisterForm';
 
 type Step = 'email' | 'otp' | 'password';
 const RESEND_SECONDS = 60;
 
 // U04 - Quen mat khau: email -> ma OTP -> mat khau moi, trong mot modal.
-export function ForgotPasswordFlow() {
+export function ForgotPasswordFlow({
+  initialEmail = '',
+}: {
+  initialEmail?: string;
+}) {
   const session = useSessionManager();
   const api = useMemo(() => authApi(session), [session]);
   const { open, setDirty } = useModal();
   const toast = useToast();
   const [step, setStep] = useState<Step>('email');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [otp, setOtp] = useState('');
   const [resetToken, setResetToken] = useState('');
   const [password, setPassword] = useState('');
@@ -25,7 +40,9 @@ export function ForgotPasswordFlow() {
   const [local, setLocal] = useState<Record<string, string>>({});
   const submit = useSubmit();
   const cooldown = useCountdown(0);
-  useDirtyGuard(email !== '' || otp !== '' || password !== '' || confirm !== '');
+  useDirtyGuard(
+    email !== '' || otp !== '' || password !== '' || confirm !== '',
+  );
 
   const sendCode = async () => {
     if (!EMAIL_PATTERN.test(email.trim())) {
@@ -46,7 +63,9 @@ export function ForgotPasswordFlow() {
       return;
     }
     setLocal({});
-    const grant = await submit.run(() => api.verifyResetOtp({ email: email.trim(), otp }));
+    const grant = await submit.run(() =>
+      api.verifyResetOtp({ email: email.trim(), otp }),
+    );
     if (grant) {
       setResetToken(grant.resetToken);
       setStep('password');
@@ -67,22 +86,30 @@ export function ForgotPasswordFlow() {
       return;
     }
     const done = await submit.run(() =>
-      api.resetPassword({ resetToken, newPassword: password, confirmPassword: confirm }),
+      api.resetPassword({
+        resetToken,
+        newPassword: password,
+        confirmPassword: confirm,
+      }),
     );
     if (done) {
       setDirty(false);
-      open({ name: 'auth', mode: 'login' });
+      open({ name: 'auth', mode: 'login', email: email.trim() });
       toast('Đã đặt lại mật khẩu. Vui lòng đăng nhập.');
     }
   };
 
   const expired =
-    submit.error?.code === 'RESET_TOKEN_EXPIRED' || submit.error?.code === 'RESET_TOKEN_INVALID';
+    submit.error?.code === 'RESET_TOKEN_EXPIRED' ||
+    submit.error?.code === 'RESET_TOKEN_INVALID';
   return (
     <View style={styles.form}>
       {step === 'email' && (
         <>
-          <AppText muted>Nhập email của tài khoản. Chúng tôi sẽ gửi mã xác minh để đặt lại mật khẩu.</AppText>
+          <AppText muted>
+            Nhập email của tài khoản. Chúng tôi sẽ gửi mã xác minh để đặt lại
+            mật khẩu.
+          </AppText>
           <TextField
             label="Email"
             value={email}
@@ -100,12 +127,15 @@ export function ForgotPasswordFlow() {
       {step === 'otp' && (
         <>
           <AppText muted>
-            Nếu email hợp lệ, mã 6 chữ số đã được gửi tới <AppText style={styles.bold}>{email.trim()}</AppText>.
+            Nếu email hợp lệ, mã 6 chữ số đã được gửi tới{' '}
+            <AppText style={styles.bold}>{email.trim()}</AppText>.
           </AppText>
           <TextField
             label="Mã xác minh"
             value={otp}
-            onChangeText={value => setOtp(value.replace(/[^0-9]/g, '').slice(0, 6))}
+            onChangeText={value =>
+              setOtp(value.replace(/[^0-9]/g, '').slice(0, 6))
+            }
             keyboardType="number-pad"
             autoComplete="one-time-code"
             textContentType="oneTimeCode"
@@ -143,7 +173,10 @@ export function ForgotPasswordFlow() {
         </>
       )}
       <FormError>
-        {submit.message && (expired ? `${submit.message} Vui lòng yêu cầu mã mới.` : submit.message)}
+        {submit.message &&
+          (expired
+            ? `${submit.message} Vui lòng yêu cầu mã mới.`
+            : submit.message)}
       </FormError>
       {expired && (
         <Button
@@ -157,19 +190,33 @@ export function ForgotPasswordFlow() {
         />
       )}
       <Button
-        title={step === 'email' ? 'Gửi mã' : step === 'otp' ? 'Xác minh' : 'Đặt lại mật khẩu'}
+        title={
+          step === 'email'
+            ? 'Gửi mã'
+            : step === 'otp'
+            ? 'Xác minh'
+            : 'Đặt lại mật khẩu'
+        }
         loading={submit.pending}
-        onPress={step === 'email' ? sendCode : step === 'otp' ? verifyCode : reset}
+        onPress={
+          step === 'email' ? sendCode : step === 'otp' ? verifyCode : reset
+        }
       />
       {step === 'otp' && (
         <Button
           variant="ghost"
-          title={cooldown.left > 0 ? `Gửi lại mã sau ${cooldown.left}s` : 'Gửi lại mã'}
+          title={
+            cooldown.left > 0
+              ? `Gửi lại mã sau ${cooldown.left}s`
+              : 'Gửi lại mã'
+          }
           disabled={cooldown.left > 0}
           onPress={async () => {
             const again = await submit.run(
               () => api.forgotPassword(email.trim()),
-              error => error.retryAfterSeconds && cooldown.start(error.retryAfterSeconds),
+              error =>
+                error.retryAfterSeconds &&
+                cooldown.start(error.retryAfterSeconds),
             );
             if (again) {
               cooldown.start(RESEND_SECONDS);
@@ -183,7 +230,7 @@ export function ForgotPasswordFlow() {
         title="Quay lại đăng nhập"
         onPress={() => {
           setDirty(false);
-          open({ name: 'auth', mode: 'login' });
+          open({ name: 'auth', mode: 'login', email: email.trim() });
         }}
       />
     </View>

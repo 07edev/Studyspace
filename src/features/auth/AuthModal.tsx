@@ -24,9 +24,19 @@ export function AuthModal({
 }) {
   switch (route.mode) {
     case 'login':
-      return <LoginForm onAuthenticated={onAuthenticated} />;
+      return (
+        <LoginForm
+          initialEmail={route.email}
+          onAuthenticated={onAuthenticated}
+        />
+      );
     case 'register':
-      return <RegisterForm onAuthenticated={onAuthenticated} />;
+      return (
+        <RegisterForm
+          initialEmail={route.email}
+          onAuthenticated={onAuthenticated}
+        />
+      );
     case 'verify':
       return (
         <VerifyEmailForm
@@ -36,6 +46,6 @@ export function AuthModal({
         />
       );
     case 'forgot':
-      return <ForgotPasswordFlow />;
+      return <ForgotPasswordFlow initialEmail={route.email} />;
   }
 }
