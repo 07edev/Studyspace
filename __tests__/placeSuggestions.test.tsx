@@ -11,6 +11,13 @@ import { SessionManager } from '../src/shared/auth/sessionManager';
 import { createMemoryTokenStorage } from '../src/shared/auth/tokenStorage';
 import type { Place, Suggestion } from '../src/shared/contracts/places';
 import { Button } from '../src/shared/ui/Button';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { UpdateSuggestionModal } from '../src/features/place-suggestions/SuggestionModals';
+import { ModalCoordinator } from '../src/navigation/ModalCoordinator';
+import { AuthProvider } from '../src/shared/auth/AuthProvider';
+import { QueryProvider } from '../src/shared/query';
+import { ConfirmProvider, ToastProvider } from '../src/shared/ui';
+import { SelectField } from '../src/shared/ui/SelectField';
 
 const ok = (data: unknown, status = 200) =>
   ({
@@ -253,14 +260,14 @@ describe('Mobile Place Suggestions (M10: U20-U27)', () => {
     await type('Tên địa điểm *', 'Góc Học Yên Xá');
 
     // Enforces required Province -> Ward -> Detail Address
-    await pressButton('Tiếp tục (Kiểm tra trùng)');
+    await pressButton('Tiếp tục');
     expect(everything()).toContain('Vui lòng chọn Tỉnh / Thành phố.');
 
     await pressLabel('Tỉnh / Thành phố *');
     await pressLabel('Thành phố Hà Nội');
     await flush();
 
-    await pressButton('Tiếp tục (Kiểm tra trùng)');
+    await pressButton('Tiếp tục');
     expect(everything()).toContain('Vui lòng chọn Phường / Xã.');
 
     await pressLabel('Phường / Xã *');
@@ -273,7 +280,7 @@ describe('Mobile Place Suggestions (M10: U20-U27)', () => {
     expect(everything()).toContain('Ảnh bìa');
 
     // Trigger silent geocode + duplicate check -> U22 warning
-    await pressButton('Tiếp tục (Kiểm tra trùng)');
+    await pressButton('Tiếp tục');
     await flush();
     expect(everything()).toContain('Phát hiện địa điểm gần giống');
     expect(everything()).toContain('The Study Loft');
@@ -401,5 +408,179 @@ describe('Mobile Place Suggestions (M10: U20-U27)', () => {
 
     expect(everything()).toContain('Lý do từ chối từ quản trị viên');
     expect(everything()).toContain('Địa điểm đã trùng với cơ sở hiện có trên bản đồ.');
+  });
+
+  test('edit suggestion speaks plain Vietnamese and sends only what the backend accepts', async () => {
+    const { session, calls } = makeSession(call => {
+      if (call.method === 'POST' && call.path === '/place-suggestions') {
+        return ok({ ...rejectedSuggestion, type: 'UPDATE', status: 'PENDING' }, 201);
+      }
+      if (call.path.startsWith('/users/me/place-suggestions')) {
+        return ok(page([]));
+      }
+      return undefined;
+    });
+    await act(async () => {
+      tree = ReactTestRenderer.create(
+        <SafeAreaProvider>
+          <ToastProvider>
+            <AuthProvider manager={session}>
+              <QueryProvider>
+                <ConfirmProvider>
+                  <ModalCoordinator>
+                    <UpdateSuggestionModal place={samplePlace} />
+                  </ModalCoordinator>
+                </ConfirmProvider>
+              </QueryProvider>
+            </AuthProvider>
+          </ToastProvider>
+        </SafeAreaProvider>,
+      );
+    });
+    await flush();
+    const noCodes = () => {
+      expect(everything()).not.toMatch(/\b(QUIET|BOTH|SOLO|GROUP|VERY_QUIET|NOISY)\b/);
+      expect(everything()).not.toMatch(/quietLevel|studySuitability|Giá trị mới|trường/);
+    };
+
+    // Bước chọn mục: giá trị hiện tại bằng chữ.
+    expect(everything()).toContain('Hiện tại: Yên tĩnh');
+    expect(everything()).toContain('Hiện tại: Cả một mình & nhóm');
+    noCodes();
+    const row = tree.root
+      .findAll(n => typeof n.props.onPress === 'function' && textOf(n).includes('Độ yên tĩnh'))
+      .pop()!;
+    await act(async () => row.props.onPress());
+    await pressButton('Tiếp tục');
+    await flush();
+
+    // Bước nhập: chọn từ danh sách, chưa đổi thì báo giống hiện tại.
+    noCodes();
+    await pressButton('Xem lại trước khi gửi');
+    expect(everything()).toContain('Thông tin mới của mục "Độ yên tĩnh" đang giống thông tin hiện tại.');
+    await act(async () => tree.root.findByType(SelectField).props.onChange('NOISY'));
+    const reason = tree.root.findAllByType(TextInput).find(i => i.props.accessibilityLabel === 'Vì sao cần sửa?')!;
+    await act(async () => reason.props.onChangeText('Buổi tối quán rất đông và ồn ào'));
+    await pressButton('Xem lại trước khi gửi');
+    await flush();
+
+    // Bước xem lại rồi gửi: chữ trên màn hình, mã gốc trong yêu cầu.
+    expect(everything()).toContain('Hiện tại: Yên tĩnh');
+    expect(everything()).toContain('Đề xuất: Ồn ào');
+    noCodes();
+    await pressButton('Gửi gợi ý');
+    await flush();
+    const sent = calls.find(c => c.method === 'POST' && c.path === '/place-suggestions');
+    // Backend từ chối trường lạ: chỉ gửi đúng fieldPath, newValue, reason (giá trị cũ do backend tự lấy).
+    expect(sent?.body).toEqual({
+      type: 'UPDATE',
+      placeId: samplePlace.id,
+      changes: [{ fieldPath: 'quietLevel', newValue: 'NOISY', reason: 'Buổi tối quán rất đông và ồn ào' }],
+    });
+  });
+
+  test('a rejected edit suggestion explains why instead of doing nothing', async () => {
+    const { session } = makeSession(call => {
+      if (call.method === 'POST' && call.path === '/place-suggestions') {
+        return {
+          status: 422,
+          ok: false,
+          json: async () => ({
+            success: false,
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'Nội dung đề xuất chỉnh sửa chưa hợp lệ.',
+              details: [{ field: 'changes.0.newValue', rule: 'x', message: 'Không hợp lệ.' }],
+            },
+            requestId: 'r',
+          }),
+          headers: { get: () => null },
+        } as unknown as Response;
+      }
+      return undefined;
+    });
+    await act(async () => {
+      tree = ReactTestRenderer.create(
+        <SafeAreaProvider>
+          <ToastProvider>
+            <AuthProvider manager={session}>
+              <QueryProvider>
+                <ConfirmProvider>
+                  <ModalCoordinator>
+                    <UpdateSuggestionModal place={samplePlace} />
+                  </ModalCoordinator>
+                </ConfirmProvider>
+              </QueryProvider>
+            </AuthProvider>
+          </ToastProvider>
+        </SafeAreaProvider>,
+      );
+    });
+    await flush();
+    const row = tree.root
+      .findAll(n => typeof n.props.onPress === 'function' && textOf(n).includes('Số điện thoại'))
+      .pop()!;
+    await act(async () => row.props.onPress());
+    await pressButton('Tiếp tục');
+    const inputs = tree.root.findAllByType(TextInput);
+    await act(async () => inputs.find(i => i.props.accessibilityLabel === 'Thông tin đúng')!.props.onChangeText('0335473760'));
+    await act(async () => inputs.find(i => i.props.accessibilityLabel === 'Vì sao cần sửa?')!.props.onChangeText('Cửa hàng cập nhật số mới'));
+    await pressButton('Xem lại trước khi gửi');
+    await pressButton('Gửi gợi ý');
+    await flush();
+    expect(everything()).toContain('Nội dung đề xuất chỉnh sửa chưa hợp lệ.');
+  });
+
+  test('an address edit is sent as the whole address the backend accepts', async () => {
+    const { session, calls } = makeSession(call => {
+      if (call.method === 'POST' && call.path === '/place-suggestions') {
+        return ok({ ...rejectedSuggestion, type: 'UPDATE', status: 'PENDING' }, 201);
+      }
+      if (call.path.startsWith('/users/me/place-suggestions')) {
+        return ok(page([]));
+      }
+      return undefined;
+    });
+    await act(async () => {
+      tree = ReactTestRenderer.create(
+        <SafeAreaProvider>
+          <ToastProvider>
+            <AuthProvider manager={session}>
+              <QueryProvider>
+                <ConfirmProvider>
+                  <ModalCoordinator>
+                    <UpdateSuggestionModal place={{ ...samplePlace, address: { ...samplePlace.address, displayText: 'cũ' } }} />
+                  </ModalCoordinator>
+                </ConfirmProvider>
+              </QueryProvider>
+            </AuthProvider>
+          </ToastProvider>
+        </SafeAreaProvider>,
+      );
+    });
+    await flush();
+    const row = tree.root
+      .findAll(n => typeof n.props.onPress === 'function' && textOf(n).includes('Địa chỉ'))
+      .pop()!;
+    await act(async () => row.props.onPress());
+    await pressButton('Tiếp tục');
+    const inputs = tree.root.findAllByType(TextInput);
+    await act(async () => inputs.find(i => i.props.accessibilityLabel === 'Thông tin đúng')!.props.onChangeText('90 Đồng Khởi'));
+    await act(async () => inputs.find(i => i.props.accessibilityLabel === 'Vì sao cần sửa?')!.props.onChangeText('Quán chuyển sang số nhà mới'));
+    await pressButton('Xem lại trước khi gửi');
+    await pressButton('Gửi gợi ý');
+    await flush();
+    const sent = calls.find(c => c.method === 'POST' && c.path === '/place-suggestions');
+    expect(sent?.body).toEqual({
+      type: 'UPDATE',
+      placeId: samplePlace.id,
+      changes: [
+        {
+          fieldPath: 'address',
+          newValue: { line1: '90 Đồng Khởi', provinceCode: '79', countryCode: 'VN' },
+          reason: 'Quán chuyển sang số nhà mới',
+        },
+      ],
+    });
   });
 });

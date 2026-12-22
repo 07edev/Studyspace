@@ -683,7 +683,7 @@ export function CreateSuggestionModal() {
       <FormError>{localError ?? dupSubmit.message}</FormError>
 
       <Button
-        title="Tiếp tục (Kiểm tra trùng)"
+        title="Tiếp tục"
         loading={dupSubmit.pending}
         disabled={uploadingPhotos || gpsLoading}
         onPress={validateAndCheckDuplicates}
@@ -699,6 +699,46 @@ function currentFieldValue(place: Place, path: string): string {
   const val = (place as unknown as Record<string, unknown>)[path];
   return val === undefined || val === null ? '' : String(val);
 }
+
+// Mục chọn từ danh sách thay vì gõ mã (backend vẫn nhận mã gốc như QUIET, BOTH).
+const FIELD_OPTIONS: Record<string, { value: string; label: string }[]> = {
+  quietLevel: QUIET_OPTIONS,
+  studySuitability: SUITABILITY_OPTIONS,
+};
+
+const fieldLabel = (path: string) =>
+  SUGGESTABLE_FIELDS.find(f => f.path === path || (path === 'address' && f.path === 'address.line1'))?.label ??
+  'Thông tin khác';
+
+/** Địa chỉ hiện có với số nhà/tên đường mới; bỏ displayText cũ vì nó không còn đúng. */
+function addressWithLine1(place: Place, line1: string) {
+  const next = { ...place.address, line1: line1.trim() };
+  delete next.displayText;
+  return next;
+}
+
+/** Giá trị để người dùng đọc: mã lựa chọn đổi thành chữ, trống thành "Chưa có". */
+function displayFieldValue(path: string, value: unknown): string {
+  if (value && typeof value === 'object' && 'line1' in value) {
+    return formatAddress(value as Place['address']) || 'Chưa có';
+  }
+  const raw = value === undefined || value === null ? '' : String(value).trim();
+  if (!raw) {
+    return 'Chưa có';
+  }
+  return FIELD_OPTIONS[path]?.find(o => o.value === raw)?.label ?? raw;
+}
+
+// Lời gợi ý lý do theo từng mục, để người dùng biết nên viết gì.
+const REASON_EXAMPLE: Record<string, string> = {
+  name: 'Ví dụ: Quán đã đổi tên trên bảng hiệu',
+  'address.line1': 'Ví dụ: Quán đã chuyển sang địa chỉ mới',
+  phone: 'Ví dụ: Số cũ không gọi được, số mới ghi trên fanpage',
+  website: 'Ví dụ: Quán có trang web mới',
+  description: 'Ví dụ: Quán mới thêm khu học riêng, nhiều ổ cắm',
+  quietLevel: 'Ví dụ: Buổi tối quán khá đông và ồn',
+  studySuitability: 'Ví dụ: Quán có bàn lớn, hợp học nhóm',
+};
 
 // U23 (Goi y sua dia diem) + U24 (Chon truong khong bi khoa) + U25 (Xac nhan gui)
 export function UpdateSuggestionModal({ place }: { place: Place }) {
@@ -747,12 +787,18 @@ export function UpdateSuggestionModal({ place }: { place: Place }) {
 
   const goConfirm = () => {
     for (const path of selectedPaths) {
-      if ((values[path] ?? '').trim().length === 0) {
-        setLocalError('Vui lòng nhập giá trị mới cho tất cả các trường đã chọn.');
+      const label = fieldLabel(path);
+      const next = (values[path] ?? '').trim();
+      if (next.length === 0) {
+        setLocalError(`Bạn chưa nhập thông tin mới cho mục "${label}".`);
+        return;
+      }
+      if (next === currentFieldValue(place, path).trim()) {
+        setLocalError(`Thông tin mới của mục "${label}" đang giống thông tin hiện tại.`);
         return;
       }
       if ((reasons[path] ?? '').trim().length < 10) {
-        setLocalError('Lý do chỉnh sửa cho mỗi trường cần tối thiểu 10 ký tự.');
+        setLocalError(`Hãy cho biết vì sao cần sửa mục "${label}" (ít nhất 10 ký tự).`);
         return;
       }
     }
@@ -761,10 +807,17 @@ export function UpdateSuggestionModal({ place }: { place: Place }) {
   };
 
   const onSubmit = async () => {
+    // Không gửi oldValue: backend tự chụp giá trị cũ từ địa điểm và từ chối trường lạ
+    // (forbidNonWhitelisted), nên gửi kèm sẽ bị 422 "Trường này không được hỗ trợ".
     const payload: SuggestionCreate = {
       type: 'UPDATE',
       placeId: place.id,
-      changes: buildChanges(),
+      changes: buildChanges().map(({ fieldPath, newValue, reason }) =>
+        // Backend chỉ cho sửa cả `address` (không nhận "address.line1"): gửi địa chỉ hiện có với số nhà/đường mới.
+        fieldPath === 'address.line1'
+          ? { fieldPath: 'address', newValue: addressWithLine1(place, String(newValue)), reason }
+          : { fieldPath, newValue, reason },
+      ),
     };
     const created = await submit.run(() => api.createSuggestion(payload, idemKeyRef.current));
     if (created) {
@@ -779,8 +832,12 @@ export function UpdateSuggestionModal({ place }: { place: Place }) {
   if (step === 'pick') {
     return (
       <View style={styles.section}>
-        <AppText variant="heading">Chọn thông tin cần cập nhật</AppText>
-        <AppText muted>Địa điểm: {place.name} ({formatAddress(place.address)})</AppText>
+        <AppText variant="heading">Bạn muốn sửa thông tin nào?</AppText>
+        <AppText muted>
+          {place.name}
+          {formatAddress(place.address) ? ` · ${formatAddress(place.address)}` : ''}
+        </AppText>
+        <AppText variant="caption" muted>Chọn một hoặc nhiều mục bên dưới.</AppText>
         {SUGGESTABLE_FIELDS.map(field => {
           const locked = lockedPaths.has(field.path) || lockedPaths.has(field.path.split('.')[0]);
           const active = selectedPaths.includes(field.path);
@@ -791,8 +848,8 @@ export function UpdateSuggestionModal({ place }: { place: Place }) {
               label={field.label}
               description={
                 locked
-                  ? 'Đã được quản trị viên khóa chỉnh sửa'
-                  : `Hiện tại: ${currentFieldValue(place, field.path) || '(trống)'}`
+                  ? 'Mục này đã được quản trị viên xác nhận, không cần sửa'
+                  : `Hiện tại: ${displayFieldValue(field.path, currentFieldValue(place, field.path))}`
               }
               selected={active}
               disabled={locked}
@@ -802,7 +859,7 @@ export function UpdateSuggestionModal({ place }: { place: Place }) {
           );
         })}
         <Button
-          title={`Tiếp tục (${selectedPaths.length} trường)`}
+          title="Tiếp tục"
           disabled={selectedPaths.length === 0}
           onPress={() => setStep('edit')}
         />
@@ -815,20 +872,20 @@ export function UpdateSuggestionModal({ place }: { place: Place }) {
     const changes = buildChanges();
     return (
       <View style={styles.section}>
-        <AppText variant="heading">Xác nhận gợi ý chỉnh sửa</AppText>
-        {changes.map(ch => {
-          const meta = SUGGESTABLE_FIELDS.find(f => f.path === ch.fieldPath);
-          return (
-            <Card key={ch.fieldPath} style={styles.infoCard}>
-              <AppText variant="label">{meta?.label ?? ch.fieldPath}</AppText>
-              <AppText variant="caption" muted>Cũ: {String(ch.oldValue || '—')}</AppText>
-              <AppText>Mới: {String(ch.newValue)}</AppText>
-              <AppText variant="caption" muted>Lý do: {ch.reason}</AppText>
-            </Card>
-          );
-        })}
-        <FormError>{submit.message}</FormError>
-        <Button title="Xác nhận gửi gợi ý" loading={submit.pending} onPress={onSubmit} />
+        <AppText variant="heading">Xem lại trước khi gửi</AppText>
+        <AppText muted>Quản trị viên sẽ kiểm tra và cập nhật nếu thông tin chính xác.</AppText>
+        {changes.map(ch => (
+          <ChangeSummary
+            key={ch.fieldPath}
+            path={ch.fieldPath}
+            oldValue={ch.oldValue}
+            newValue={ch.newValue}
+            reason={ch.reason}
+          />
+        ))}
+        {/* Bước này không có ô nhập, nên lỗi gắn với trường cụ thể cũng phải hiện ở đây. */}
+        <FormError>{submit.error ? submit.message ?? submit.error.message : undefined}</FormError>
+        <Button title="Gửi gợi ý" loading={submit.pending} onPress={onSubmit} />
         <Button variant="ghost" title="Quay lại sửa" onPress={() => setStep('edit')} />
       </View>
     );
@@ -837,31 +894,75 @@ export function UpdateSuggestionModal({ place }: { place: Place }) {
   // U23 - Nhap gia tri moi + ly do cho tung truong
   return (
     <View style={styles.section}>
-      <AppText variant="heading">Nhập thông tin cập nhật</AppText>
+      <AppText variant="heading">Nhập thông tin mới</AppText>
       {selectedPaths.map(path => {
         const meta = SUGGESTABLE_FIELDS.find(f => f.path === path);
+        const options = FIELD_OPTIONS[path];
+        const setValue = (val: string) => setValues(prev => ({ ...prev, [path]: val }));
         return (
           <Card key={path} style={styles.infoCard}>
-            <AppText variant="label">{meta?.label ?? path}</AppText>
+            <AppText variant="label">{fieldLabel(path)}</AppText>
+            <AppText variant="caption" muted>
+              Hiện tại: {displayFieldValue(path, currentFieldValue(place, path))}
+            </AppText>
+            {options ? (
+              <SelectField
+                label="Chọn thông tin đúng"
+                value={values[path] || undefined}
+                options={options}
+                onChange={setValue}
+              />
+            ) : (
+              <TextField
+                label="Thông tin đúng"
+                value={values[path] ?? ''}
+                onChangeText={setValue}
+                placeholder={meta?.placeholder}
+                keyboardType={path === 'phone' ? 'phone-pad' : path === 'website' ? 'url' : 'default'}
+                autoCapitalize={path === 'website' ? 'none' : 'sentences'}
+                multiline={path === 'description'}
+                textAlignVertical={path === 'description' ? 'top' : undefined}
+                style={path === 'description' ? styles.textarea : undefined}
+              />
+            )}
             <TextField
-              label={`Giá trị mới (${meta?.label ?? path})`}
-              value={values[path] ?? ''}
-              onChangeText={val => setValues(prev => ({ ...prev, [path]: val }))}
-              placeholder={meta?.placeholder}
-            />
-            <TextField
-              label={`Lý do cập nhật (${meta?.label ?? path})`}
+              label="Vì sao cần sửa?"
               value={reasons[path] ?? ''}
               onChangeText={val => setReasons(prev => ({ ...prev, [path]: val }))}
-              placeholder="Tối thiểu 10 ký tự (vd: bảng hiệu/fanpage mới cập nhật)"
+              placeholder={REASON_EXAMPLE[path] ?? 'Cho biết nguồn bạn thấy thông tin này'}
+              hint="Ít nhất 10 ký tự."
+              multiline
+              textAlignVertical="top"
             />
           </Card>
         );
       })}
       <FormError>{localError}</FormError>
-      <Button title="Xem trước & xác nhận" onPress={goConfirm} />
-      <Button variant="ghost" title="← Chọn lại trường" onPress={() => setStep('pick')} />
+      <Button title="Xem lại trước khi gửi" onPress={goConfirm} />
+      <Button variant="ghost" title="Chọn lại mục cần sửa" onPress={() => setStep('pick')} />
     </View>
+  );
+}
+
+/** Một mục thay đổi: hiện tại → đề xuất, kèm lý do (dùng ở bước xem lại và chi tiết gợi ý). */
+function ChangeSummary({
+  path,
+  oldValue,
+  newValue,
+  reason,
+}: {
+  path: string;
+  oldValue: unknown;
+  newValue: unknown;
+  reason?: string;
+}) {
+  return (
+    <Card style={styles.infoCard}>
+      <AppText variant="label">{fieldLabel(path)}</AppText>
+      <AppText variant="caption" muted>Hiện tại: {displayFieldValue(path, oldValue)}</AppText>
+      <AppText>Đề xuất: {displayFieldValue(path, newValue)}</AppText>
+      {reason ? <AppText variant="caption" muted>Lý do: {reason}</AppText> : null}
+    </Card>
   );
 }
 
@@ -990,12 +1091,13 @@ export function SuggestionDetailModal({ suggestionId }: { suggestionId: string }
       {s.type === 'UPDATE' && s.changes && s.changes.length > 0 && (
         <View style={styles.section}>
           {s.changes.map((ch, idx) => (
-            <Card key={`${ch.fieldPath}-${idx}`} style={styles.infoCard}>
-              <AppText variant="label">{ch.fieldPath}</AppText>
-              <AppText variant="caption" muted>Cũ: {String(ch.oldValue ?? '—')}</AppText>
-              <AppText>Đề xuất: {String(ch.newValue)}</AppText>
-              <AppText variant="caption" muted>Lý do: {ch.reason}</AppText>
-            </Card>
+            <ChangeSummary
+              key={`${ch.fieldPath}-${idx}`}
+              path={ch.fieldPath}
+              oldValue={ch.oldValue}
+              newValue={ch.newValue}
+              reason={ch.reason}
+            />
           ))}
         </View>
       )}

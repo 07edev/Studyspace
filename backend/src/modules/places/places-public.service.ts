@@ -6,12 +6,13 @@ import { escapeRegex, pageParams, toPage, type PageQuery } from '../../common/ut
 import { normalizeSearchText } from '../../common/utils/text-normalize';
 import { TaxonomyKind } from '../taxonomy/schemas/taxonomy-item.schema';
 import { TaxonomyService } from '../taxonomy/taxonomy.service';
-import type {
-  HomeQueryDto,
-  PlaceFiltersQueryDto,
-  PlacesFacetsQueryDto,
-  PlacesMapQueryDto,
-  PlacesPublicQueryDto,
+import {
+  HOME_NEARBY_RADIUS_M,
+  type HomeQueryDto,
+  type PlaceFiltersQueryDto,
+  type PlacesFacetsQueryDto,
+  type PlacesMapQueryDto,
+  type PlacesPublicQueryDto,
 } from './dto/places-public.dto';
 import { PlaceCategory, PlaceStatus, StudySuitability } from './place.enums';
 import {
@@ -163,7 +164,7 @@ export class PlacesPublicService {
         .sort({ createdAt: -1, _id: -1 })
         .limit(8)
         .lean(),
-      // Nearest places to user's realtime GPS coordinates (no small cutoff so nearby is always populated)
+      // Nearest places within radiusMeters (default 5 km, same as "Gần tôi" in Explore); may be empty.
       hasCoords
         ? this.places
             .find({
@@ -171,6 +172,7 @@ export class PlacesPublicService {
               location: {
                 $near: {
                   $geometry: { type: 'Point', coordinates: [query.lng!, query.lat!] },
+                  $maxDistance: query.radiusMeters ?? HOME_NEARBY_RADIUS_M,
                 },
               },
             })
