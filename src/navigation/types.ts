@@ -34,7 +34,8 @@ export type ModalRoute =
   | { name: 'feature'; feature: FeatureId }
   | { name: 'post-editor'; postId?: string }
   | { name: 'document-editor'; documentId?: string }
-  | { name: 'post-comments'; postId: string }
+  // U30 (TV3). focusCommentId scrolls to that comment and outlines it briefly (from U45).
+  | { name: 'post-comments'; postId: string; focusCommentId?: string; focusParentId?: string }
   // U54 (TV3). TV2 opens it for PLACE/REVIEW, TV1 for USER.
   | { name: 'report-content'; targetType: 'PLACE' | 'REVIEW' | 'POST' | 'COMMENT' | 'DOCUMENT' | 'USER'; targetId: string }
   | { name: 'document-detail'; documentId: string }

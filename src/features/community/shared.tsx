@@ -15,13 +15,21 @@ export const fieldError = (error: unknown, field: string) =>
   error instanceof ApiError ? error.details.find(detail => detail.field === field)?.message : undefined;
 
 export const formatDate = (iso: string) => new Date(iso).toLocaleDateString('vi-VN');
+const pad = (value: number) => String(value).padStart(2, '0');
+/** "10:32 · 22/12/2026" in the phone's time zone (no Intl: Hermes builds may lack it). */
+export const formatDateTime = (iso: string) => {
+  const date = new Date(iso);
+  return `${pad(date.getHours())}:${pad(date.getMinutes())} · ${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
+};
 export const formatSize = (bytes: number) =>
   bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.ceil(bytes / 1000))} KB`;
 
-export function AuthorLine({ author, date, extra }: { author?: PublicAuthor; date: string; extra?: string }) {
+export function AuthorLine({
+  author, date, extra, withTime,
+}: { author?: PublicAuthor; date: string; extra?: string; withTime?: boolean }) {
   return (
     <AppText variant="caption" muted>
-      {author?.displayName ?? 'Người dùng StudySpace'} · {formatDate(date)}{extra ? ` · ${extra}` : ''}
+      {author?.displayName ?? 'Người dùng StudySpace'} · {withTime ? formatDateTime(date) : formatDate(date)}{extra ? ` · ${extra}` : ''}
     </AppText>
   );
 }

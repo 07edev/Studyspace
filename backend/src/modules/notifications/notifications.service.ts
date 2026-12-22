@@ -94,6 +94,16 @@ export class NotificationsService implements OnModuleInit {
     return this.present(notification);
   }
 
+  async remove(userId: string, notificationId: string) {
+    if (!isValidObjectId(notificationId)) throw notFound();
+    const result = await this.notifications.deleteOne({
+      _id: new Types.ObjectId(notificationId),
+      recipientId: new Types.ObjectId(userId),
+    });
+    if (!result.deletedCount) throw notFound();
+    this.realtime.publish(['notifications'], [userId]);
+  }
+
   private async handleOutboxEvent(event: Parameters<OutboxHandler>[0]) {
     const payload = event.payload;
     if (event.eventType === 'USER_STATUS_CHANGED') {
@@ -153,6 +163,8 @@ export class NotificationsService implements OnModuleInit {
         body: typeof payload.body === 'string' ? payload.body : 'Bài viết của bạn vừa có tương tác mới.',
         targetType: payload.targetType,
         targetId: payload.targetId,
+        postId: payload.postId,
+        parentId: payload.parentId,
       });
     }
     if (event.eventType === 'POST_MODERATION_RESULT') {
@@ -232,6 +244,8 @@ export class NotificationsService implements OnModuleInit {
       body: string;
       targetType?: unknown;
       targetId?: unknown;
+      postId?: unknown;
+      parentId?: unknown;
     },
   ) {
     const recipientIdValue = typeof input.recipientId === 'string' && isValidObjectId(input.recipientId)
@@ -254,6 +268,10 @@ export class NotificationsService implements OnModuleInit {
       ? input.targetId
       : undefined;
     const targetId = targetIdValue ? new Types.ObjectId(targetIdValue) : undefined;
+    const optionalId = (value: unknown) =>
+      typeof value === 'string' && isValidObjectId(value) ? new Types.ObjectId(value) : undefined;
+    const postId = optionalId(input.postId);
+    const parentId = optionalId(input.parentId);
     await this.notifications.updateOne(
       { sourceEventId: new Types.ObjectId(event.eventId) },
       {
@@ -264,6 +282,8 @@ export class NotificationsService implements OnModuleInit {
           body: input.body.slice(0, 1000),
           targetType,
           targetId,
+          ...(postId ? { postId } : {}),
+          ...(parentId ? { parentId } : {}),
           sourceEventId: new Types.ObjectId(event.eventId),
           readAt: null,
         },
@@ -280,6 +300,8 @@ export class NotificationsService implements OnModuleInit {
     body: string;
     targetType?: NotificationTargetType;
     targetId?: Types.ObjectId;
+    postId?: Types.ObjectId;
+    parentId?: Types.ObjectId;
     readAt?: Date | null;
     createdAt: Date;
   }) {
@@ -290,6 +312,8 @@ export class NotificationsService implements OnModuleInit {
       body: notification.body,
       targetType: notification.targetType,
       targetId: notification.targetId ? String(notification.targetId) : undefined,
+      postId: notification.postId ? String(notification.postId) : undefined,
+      parentId: notification.parentId ? String(notification.parentId) : undefined,
       read: notification.readAt != null,
       readAt: notification.readAt ?? undefined,
       createdAt: notification.createdAt,

@@ -8,16 +8,21 @@ import { CommentStatus } from '../comment.schema';
 const OBJECT_ID = /^[a-fA-F0-9]{24}$/;
 const trim = () => Transform(({ value }) => typeof value === 'string' ? value.trim() : value);
 
+// Text, one picture, or both: CommentsService refuses a comment with neither.
 export class CreateCommentDto {
-  @trim() @IsString() @MinLength(1) @MaxLength(2000)
-  content: string;
+  @IsOptional() @trim() @IsString() @MaxLength(2000)
+  content?: string;
+
+  @IsOptional() @IsString() @Matches(OBJECT_ID)
+  imageFileId?: string;
 
   @IsOptional() @IsString() @Matches(OBJECT_ID)
   parentId?: string;
 }
 
+// Editing changes the text only; it may be emptied when the comment has a picture.
 export class PatchCommentDto {
-  @trim() @IsString() @MinLength(1) @MaxLength(2000)
+  @trim() @IsString() @MaxLength(2000)
   content: string;
 }
 

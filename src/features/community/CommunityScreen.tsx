@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Bell, Heart, ImagePlus, MessageCircle, MoreHorizontal } from 'lucide-react-native';
+import { Heart, ImagePlus, MessageCircle, MoreHorizontal } from 'lucide-react-native';
 import { useAuthGate } from '../../shared/auth/AuthGate';
 import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
-import { queryKeys, useApiQuery, usePagedQuery, useQueryClient } from '../../shared/query';
+import { queryKeys, usePagedQuery, useQueryClient } from '../../shared/query';
 import { AppText, Button, Card, PagedList, TextField, useConfirm, useToast } from '../../shared/ui';
 import { colors } from '../../shared/theme/tokens';
 import { useModal } from '../../navigation/ModalCoordinator';
@@ -19,6 +19,7 @@ import {
   styles,
   useStickyPaged,
 } from './shared';
+import { NotificationBell } from './NotificationBell';
 import { PostMediaGallery } from './PostMedia';
 import { tv3Keys, type Post } from './types';
 
@@ -47,9 +48,6 @@ export function CommunityScreen() {
     filters,
     { authenticated },
   ));
-  const unread = useApiQuery<{ count: number }>(tv3Keys.unreadCount, '/notifications/unread-count', {
-    enabled: session.status === 'authenticated',
-  });
   const activeFilters = Object.keys(filters).filter(key => key !== 'q').length;
 
   const header = (
@@ -59,18 +57,7 @@ export function CommunityScreen() {
           <AppText variant="caption" style={styles.kicker}>STUDYSPACE / CỘNG ĐỒNG</AppText>
           <AppText variant="title">Góc chia sẻ học tập</AppText>
         </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Thông báo"
-          style={styles.iconButton}
-          onPress={() => requireAuth({
-            reason: 'Đăng nhập để xem thông báo của bạn.',
-            action: () => open({ name: 'feature', feature: 'notifications' }),
-          })}
-        >
-          <Bell size={21} color={colors.ink} />
-          {!!unread.data?.count && <View style={styles.unreadDot} />}
-        </Pressable>
+        <NotificationBell />
       </View>
       <SearchFilterBar
         value={q}
@@ -137,7 +124,7 @@ export function PostCard({ post }: { post: Post }) {
 
   return (
     <Card>
-      <AuthorLine author={post.author} date={post.createdAt} extra={post.category} />
+      <AuthorLine author={post.author} date={post.createdAt} extra={post.category} withTime />
       <View style={styles.rowBetween}>
         {!!post.title && <AppText variant="heading" style={styles.grow}>{post.title}</AppText>}
         <Pressable

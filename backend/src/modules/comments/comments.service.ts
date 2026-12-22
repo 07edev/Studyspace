@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model, Types } from 'mongoose';
 import { ApiException } from '../../common/api-error';
@@ -6,6 +6,9 @@ import type { IdentityContext } from '../../common/identity';
 import { escapeRegex, pageParams, toPage } from '../../common/utils/page';
 import { AuthorDirectory, type PublicAuthor } from '../authors/author-directory.service';
 import { AuditService } from '../audit/audit.service';
+import { FileAccessRegistry } from '../files/file-access.registry';
+import { FilePurpose } from '../files/file.schema';
+import { FilesService } from '../files/files.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { Post, PostStatus } from '../posts/post.schema';
 import { Comment, CommentStatus } from './comment.schema';
@@ -24,6 +27,7 @@ type CommentRecord = {
   parentId?: Types.ObjectId;
   authorId: Types.ObjectId;
   content: string;
+  imageFileId?: Types.ObjectId;
   status: CommentStatus;
   replyCount?: number;
   likesCount?: number;
@@ -38,7 +42,7 @@ const invalidParent = () =>
 const forbidden = () => new ApiException(403, 'FORBIDDEN', 'Bạn không có quyền sửa bình luận này.');
 
 @Injectable()
-export class CommentsService {
+export class CommentsService implements OnModuleInit {
   constructor(
     @InjectModel(Comment.name) private readonly comments: Model<Comment>,
     @InjectModel(CommentLike.name) private readonly likes: Model<CommentLike>,
@@ -46,7 +50,26 @@ export class CommentsService {
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
     private readonly authors: AuthorDirectory,
+    private readonly files: FilesService,
+    private readonly fileAccess: FileAccessRegistry,
   ) {}
+
+  onModuleInit() {
+    // A comment picture is public while its comment and post are; admins with COMMENTS.READ
+    // still see it after moderation. The uploader always sees their own file (FilesService).
+    this.fileAccess.register(FilePurpose.POST_IMAGE, 'comments', async (file, actor) => {
+      const comment = await this.comments.findOne({ imageFileId: new Types.ObjectId(file.id) })
+        .select('status postId').lean();
+      if (!comment) return false;
+      if (actor && (actor.role === 'SUPER_ADMIN' || actor.permissions.some(
+        permission => permission.module === 'COMMENTS' && permission.actions.includes('READ' as never),
+      ))) {
+        return true;
+      }
+      if (comment.status !== CommentStatus.PUBLISHED) return false;
+      return Boolean(await this.posts.exists({ _id: comment.postId, status: PostStatus.PUBLISHED }));
+    });
+  }
 
   private id(value: string) {
     if (!isValidObjectId(value)) throw notFound();
@@ -240,11 +263,20 @@ export class CommentsService {
       parentAuthorId = parent.authorId;
     }
 
+    const content = dto.content?.trim() ?? '';
+    if (!content && !dto.imageFileId) {
+      const message = 'Bình luận cần có nội dung hoặc một ảnh.';
+      throw new ApiException(422, 'VALIDATION_ERROR', message, [{ field: 'content', rule: 'required', message }]);
+    }
+    if (dto.imageFileId) {
+      await this.files.assertReadyForPurpose(dto.imageFileId, userId, FilePurpose.POST_IMAGE);
+    }
     const comment = await this.comments.create({
       postId: id,
       parentId,
       authorId: this.id(userId),
-      content: dto.content,
+      content,
+      ...(dto.imageFileId ? { imageFileId: new Types.ObjectId(dto.imageFileId) } : {}),
       status: CommentStatus.PUBLISHED,
     });
     const changes: Promise<unknown>[] = [
@@ -267,8 +299,11 @@ export class CommentsService {
         aggregateId: String(id),
         payload: {
           recipientId,
-          targetType: isReplyRecipient ? 'COMMENT' : 'POST',
-          targetId: isReplyRecipient ? String(parentId) : String(id),
+          // Opening it shows the post scrolled to this comment (and its thread when it is a reply).
+          targetType: 'COMMENT',
+          targetId: String(comment._id),
+          postId: String(id),
+          ...(parentId ? { parentId: String(parentId) } : {}),
           title: isReplyRecipient ? 'Có phản hồi mới' : 'Bình luận mới',
           body: 'Nội dung bạn theo dõi vừa có hoạt động mới.',
         },
@@ -283,6 +318,10 @@ export class CommentsService {
     if (String(comment.authorId) !== userId) throw forbidden();
     if (comment.status !== CommentStatus.PUBLISHED) {
       throw new ApiException(409, 'INVALID_STATE_TRANSITION', 'Bình luận đang bị ẩn và không thể chỉnh sửa.');
+    }
+    if (!dto.content && !comment.imageFileId) {
+      const message = 'Bình luận cần có nội dung.';
+      throw new ApiException(422, 'VALIDATION_ERROR', message, [{ field: 'content', rule: 'required', message }]);
     }
     comment.content = dto.content;
     comment.version = (comment.version ?? 1) + 1;
@@ -389,6 +428,9 @@ export class CommentsService {
       author,
       authorId: String(comment.authorId),
       content: includeModerated || comment.status === CommentStatus.PUBLISHED ? comment.content : '',
+      imageFileId: comment.imageFileId && (includeModerated || comment.status === CommentStatus.PUBLISHED)
+        ? String(comment.imageFileId)
+        : undefined,
       status: comment.status,
       replyCount: comment.replyCount ?? 0,
       likesCount: comment.likesCount ?? 0,

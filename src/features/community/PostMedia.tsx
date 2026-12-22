@@ -16,7 +16,7 @@ import { colors } from '../../shared/theme/tokens';
 import type { FileAccess } from './types';
 import { tv3Keys } from './types';
 
-type Media = { kind: 'image' | 'video'; fileId: string };
+export type Media = { kind: 'image' | 'video'; fileId: string };
 
 export function PostMediaGallery({
   imageFileIds,
@@ -126,7 +126,7 @@ function PostVideo({ uri, onOpen }: { uri: string; onOpen: () => void }) {
   );
 }
 
-function MediaViewer({
+export function MediaViewer({
   media,
   authenticated,
   onClose,

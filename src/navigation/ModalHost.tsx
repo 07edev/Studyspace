@@ -89,7 +89,8 @@ function presentation(
     case 'document-editor':
       return { title: 'Chia sẻ tài liệu', size: 'F' };
     case 'post-comments':
-      return { title: 'Chi tiết bài viết', size: 'F' };
+      // The screen scrolls by itself so the comment box can stay at the bottom.
+      return { title: 'Chi tiết bài viết', size: 'F', scrollable: false };
     case 'report-content':
       return { title: 'Báo cáo nội dung', size: 'L' };
     case 'document-detail':
@@ -224,7 +225,13 @@ function ModalContent({
     case 'document-editor':
       return <DocumentEditorModal documentId={route.documentId} />;
     case 'post-comments':
-      return <PostCommentsModal postId={route.postId} />;
+      return (
+        <PostCommentsModal
+          postId={route.postId}
+          focusCommentId={route.focusCommentId}
+          focusParentId={route.focusParentId}
+        />
+      );
     case 'report-content':
       return <ReportContentModal targetType={route.targetType} targetId={route.targetId} />;
     case 'document-detail':

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MoreHorizontal, Plus } from 'lucide-react-native';
 import { useAuthGate } from '../../shared/auth/AuthGate';
@@ -19,6 +19,7 @@ import {
   styles,
   useStickyPaged,
 } from '../community/shared';
+import { NotificationBell } from '../community/NotificationBell';
 import { tv3Keys, type DocumentFormat, type DocumentItem } from '../community/types';
 
 const FORMATS: { value: DocumentFormat | ''; label: string }[] = [
@@ -52,9 +53,12 @@ export function DocumentsScreen() {
 
   const header = (
     <View style={styles.header}>
-      <View style={styles.heading}>
-        <AppText variant="caption" style={styles.kicker}>STUDYSPACE / TÀI LIỆU</AppText>
-        <AppText variant="title">Kho tài liệu</AppText>
+      <View style={styles.rowBetween}>
+        <View style={styles.heading}>
+          <AppText variant="caption" style={styles.kicker}>STUDYSPACE / TÀI LIỆU</AppText>
+          <AppText variant="title">Kho tài liệu</AppText>
+        </View>
+        <NotificationBell />
       </View>
       <SearchFilterBar
         value={q}
@@ -138,24 +142,34 @@ function DocumentCard({ document }: { document: DocumentItem }) {
     }
   };
 
+  // The whole card opens "Chi tiết tài liệu"; only the "…" button opens the options instead.
   return (
-    <Card>
-      <View style={styles.rowBetween}>
-        <AppText variant="heading" style={styles.grow}>{document.title}</AppText>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Tùy chọn tài liệu"
-          onPress={() => setOptionsOpen(true)}
-        >
-          <MoreHorizontal size={22} color={colors.muted} />
-        </Pressable>
-      </View>
-      <AuthorLine author={document.author} date={document.createdAt} extra={`${document.category} · ${document.format} · ${formatSize(document.sizeBytes)}`} />
-      {!!document.description && <AppText numberOfLines={3}>{document.description}</AppText>}
-      <AppText variant="caption" muted>{document.downloadsCount ?? 0} lượt tải</AppText>
-      <View style={styles.actions}>
-        <Button title="Chi tiết" variant="secondary" onPress={() => open({ name: 'document-detail', documentId: document.id })} />
-      </View>
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Xem chi tiết tài liệu ${document.title}`}
+        testID={`document-card-${document.id}`}
+        onPress={() => open({ name: 'document-detail', documentId: document.id })}
+        style={({ pressed }) => pressed && local.pressed}
+      >
+        <Card style={local.card}>
+          <View style={local.titleRow}>
+            <AppText variant="heading" style={styles.grow} numberOfLines={2}>{document.title}</AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Tùy chọn tài liệu"
+              hitSlop={8}
+              style={local.dots}
+              onPress={() => setOptionsOpen(true)}
+            >
+              <MoreHorizontal size={22} color={colors.muted} />
+            </Pressable>
+          </View>
+          <AuthorLine author={document.author} date={document.createdAt} extra={`${document.category} · ${document.format} · ${formatSize(document.sizeBytes)}`} />
+          {!!document.description && <AppText numberOfLines={2}>{document.description}</AppText>}
+          <AppText variant="caption" muted>{document.downloadsCount ?? 0} lượt tải</AppText>
+        </Card>
+      </Pressable>
       <ActionSheet
         visible={optionsOpen}
         title="Tùy chọn tài liệu"
@@ -173,6 +187,13 @@ function DocumentCard({ document }: { document: DocumentItem }) {
               }),
             }]}
       />
-    </Card>
+    </>
   );
 }
+
+const local = StyleSheet.create({
+  card: { paddingVertical: 14, paddingHorizontal: 16, gap: 6 },
+  titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  dots: { width: 32, height: 28, alignItems: 'center', justifyContent: 'center', marginRight: -6 },
+  pressed: { opacity: 0.75 },
+});

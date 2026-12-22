@@ -116,6 +116,32 @@ describe('ADM-17 comments', () => {
       .toEqual({ action: 'HIDE', reason: 'Vi phạm quy tắc cộng đồng', expectedVersion: 2 });
   });
 
+  it('shows the picture of a comment, its parent and replies in the detail (A38)', async () => {
+    mockApi({
+      ...signedIn(moderator),
+      'GET /admin/comments': url => {
+        if (url.searchParams.get('postId') === 'p1') {
+          return ok(page([comment({ parentId: 'c1', id: 'c2', content: 'Phản hồi', imageFileId: 'img2' })]));
+        }
+        return ok(page([comment({ content: '', imageFileId: 'img1', status: 'HIDDEN' })]));
+      },
+      'GET /admin/comments/c1': () => ok({
+        ...comment({ content: '', imageFileId: 'img1', status: 'HIDDEN' }),
+        post: { id: 'p1', title: 'Mẹo ôn thi', status: 'PUBLISHED' },
+      }),
+      'GET /files/img1/access': () => ok({ url: '/api/v1/files/local/tok-1', expiresAt: '2026-11-02T00:05:00.000Z', previewSupported: true }),
+      'GET /files/img2/access': () => ok({ url: '/api/v1/files/local/tok-2', expiresAt: '2026-11-02T00:05:00.000Z', previewSupported: true }),
+    });
+    renderApp('/comments');
+    expect(await screen.findByText('(chỉ có ảnh)')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Xem' }));
+    const dialog = await screen.findByRole('dialog');
+    const images = await within(dialog).findAllByRole('img', { name: 'Ảnh trong bình luận' });
+    await waitFor(() => expect(within(dialog).getAllByRole('img', { name: 'Ảnh trong bình luận' })).toHaveLength(2));
+    expect(images[0]).toHaveAttribute('src', '/api/v1/files/local/tok-1');
+    expect(within(dialog).getAllByRole('img', { name: 'Ảnh trong bình luận' })[1]).toHaveAttribute('src', '/api/v1/files/local/tok-2');
+  });
+
   it('restores a hidden comment (A40)', async () => {
     const api = mockApi({
       ...signedIn(moderator),

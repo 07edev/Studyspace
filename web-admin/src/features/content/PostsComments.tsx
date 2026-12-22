@@ -153,8 +153,10 @@ export function CommentsAdminPage() {
       header: 'Bình luận',
       render: comment => (
         <div>
-          <strong>{comment.content || '(trống)'}</strong>
-          <div className="muted">{comment.parentId ? 'Phản hồi' : 'Bình luận gốc'} · bài {comment.postId.slice(-8)}</div>
+          <strong>{comment.content || (comment.imageFileId ? '(chỉ có ảnh)' : '(trống)')}</strong>
+          <div className="muted">
+            {comment.parentId ? 'Phản hồi' : 'Bình luận gốc'} · bài {comment.postId.slice(-8)}{comment.imageFileId ? ' · có ảnh' : ''}
+          </div>
         </div>
       ),
     },
@@ -237,12 +239,14 @@ function CommentDetailModal({
             <section>
               <h3>Bình luận gốc</h3>
               <AuthorLabel author={comment.parent.author} /> <StatusBadge status={comment.parent.status} />
-              <p>{comment.parent.content || '—'}</p>
+              <p>{comment.parent.content || (comment.parent.imageFileId ? '' : '—')}</p>
+              {comment.parent.imageFileId && <CommentImage fileId={comment.parent.imageFileId} small />}
             </section>
           )}
           <section>
             <h3>{comment.parent ? 'Phản hồi đang xem' : 'Nội dung'}</h3>
-            <pre className="json-box">{comment.content || '—'}</pre>
+            {(comment.content || !comment.imageFileId) && <pre className="json-box">{comment.content || '—'}</pre>}
+            {comment.imageFileId && <CommentImage fileId={comment.imageFileId} />}
           </section>
           {thread.length > 0 && (
             <section>
@@ -251,7 +255,8 @@ function CommentDetailModal({
                 {thread.map(item => (
                   <li key={item.id}>
                     <AuthorLabel author={item.author} /> <StatusBadge status={item.status} />
-                    <p>{item.content || '—'}</p>
+                    <p>{item.content || (item.imageFileId ? '' : '—')}</p>
+                    {item.imageFileId && <CommentImage fileId={item.imageFileId} small />}
                   </li>
                 ))}
               </ul>
@@ -269,3 +274,38 @@ function CommentDetailModal({
     </Modal>
   );
 }
+
+/**
+ * The picture of a comment (A38). Admins with COMMENTS.READ may open it even after the comment is
+ * hidden. The signed URL is short-lived, so it is fetched when shown and never stored.
+ */
+function CommentImage({ fileId, small = false }: { fileId: string; small?: boolean }) {
+  const access = useApiQuery<{ url: string }>(contentKeys.fileAccess(fileId), `/files/${fileId}/access`);
+  if (access.isPending) return <div className="muted" style={imageStyles.note}>Đang tải ảnh…</div>;
+  if (access.error || !access.data?.url) {
+    return (
+      <div className="muted" style={imageStyles.note}>
+        Không tải được ảnh bình luận. <Button variant="secondary" small onClick={() => void access.refetch()}>Thử lại</Button>
+      </div>
+    );
+  }
+  return (
+    <a href={access.data.url} target="_blank" rel="noopener noreferrer" title="Mở ảnh gốc" style={imageStyles.link}>
+      <img src={access.data.url} alt="Ảnh trong bình luận" loading="lazy" style={small ? imageStyles.small : imageStyles.large} />
+    </a>
+  );
+}
+
+const imageBase = {
+  display: 'block',
+  marginTop: 8,
+  borderRadius: 10,
+  objectFit: 'cover',
+  border: '1px solid var(--border, #e5e7eb)',
+} as const;
+const imageStyles = {
+  note: { marginTop: 8 },
+  link: { display: 'inline-block', cursor: 'zoom-in' },
+  large: { ...imageBase, maxWidth: 260, maxHeight: 260 },
+  small: { ...imageBase, maxWidth: 120, maxHeight: 120 },
+} as const;

@@ -36,6 +36,8 @@ export type AdminComment = {
   parentId?: string;
   author: PublicAuthor;
   content: string;
+  /** Picture attached to the comment (POST_IMAGE file), if any. */
+  imageFileId?: string;
   status: CommentStatus;
   replyCount: number;
   version: number;
@@ -119,6 +121,7 @@ export const contentKeys = {
   post: (id: string) => ['posts', 'detail', id] as const,
   comment: (id: string) => ['comments', 'detail', id] as const,
   thread: (postId: string) => ['comments', 'thread', postId] as const,
+  fileAccess: (fileId: string) => ['files', 'access', fileId] as const,
   document: (id: string) => ['documents', 'detail', id] as const,
   report: (id: string) => ['reports', 'detail', id] as const,
   assignees: ['reports', 'eligible-assignees'] as const,

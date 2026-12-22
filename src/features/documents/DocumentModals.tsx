@@ -20,11 +20,9 @@ export function DocumentDetailModal({ documentId }: { documentId: string }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [busy, setBusy] = useState<'preview' | 'download'>();
-  const [previewNote, setPreviewNote] = useState<string>();
 
   const openAccess = async (kind: 'preview' | 'download') => {
     setBusy(kind);
-    setPreviewNote(undefined);
     try {
       const path = `/documents/${documentId}/${kind}-access`;
       const options = { method: kind === 'preview' ? 'GET' as const : 'POST' as const };
@@ -37,7 +35,7 @@ export function DocumentDetailModal({ documentId }: { documentId: string }) {
     } catch (error) {
       // U39: 415 falls back to downloading instead of failing silently.
       if (error instanceof ApiError && error.code === 'PREVIEW_UNSUPPORTED') {
-        setPreviewNote('Định dạng này chưa hỗ trợ xem trước. Bạn có thể tải xuống để xem.');
+        toast('Định dạng này chưa hỗ trợ xem trước. Bạn có thể tải xuống để xem.');
       } else {
         toast(errorMessage(error));
       }

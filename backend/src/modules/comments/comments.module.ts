@@ -9,6 +9,7 @@ import { AdminCommentsController } from './admin-comments.controller';
 import { AuditModule } from '../audit/audit.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { AuthorsModule } from '../authors/authors.module';
+import { FilesModule } from '../files/files.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { AuthorsModule } from '../authors/authors.module';
     AuditModule,
     OutboxModule,
     AuthorsModule,
+    FilesModule,
   ],
   controllers: [CommentsController, AdminCommentsController],
   providers: [CommentsService],

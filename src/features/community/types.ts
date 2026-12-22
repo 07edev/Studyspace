@@ -31,6 +31,7 @@ export type Comment = {
   parentId?: string;
   author: PublicAuthor;
   content: string;
+  imageFileId?: string;
   status: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
   replyCount: number;
   likesCount: number;
@@ -89,6 +90,9 @@ export type NotificationItem = {
   body: string;
   targetType?: string;
   targetId?: string;
+  /** COMMENT targets: the post holding it and, for a reply, the comment it answers. */
+  postId?: string;
+  parentId?: string;
   readAt?: string;
   createdAt: string;
 };

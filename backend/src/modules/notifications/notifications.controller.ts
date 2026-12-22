@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/auth.decorators';
 import type { IdentityContext } from '../../common/identity';
@@ -34,5 +34,12 @@ export class NotificationsController {
     @Body() dto: NotificationMarkDto,
   ) {
     return this.notifications.mark(actor.userId, notificationId, dto.read);
+  }
+
+  // Swipe-to-delete in the app (U45). Only the recipient can delete; 404 otherwise.
+  @HttpCode(204)
+  @Delete(':notificationId')
+  async remove(@CurrentUser() actor: IdentityContext, @Param('notificationId') notificationId: string) {
+    await this.notifications.remove(actor.userId, notificationId);
   }
 }

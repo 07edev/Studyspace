@@ -18,8 +18,13 @@ export class Comment {
   @Prop({ type: MongooseSchema.Types.ObjectId, required: true, index: true, ref: 'User' })
   authorId: Types.ObjectId;
 
-  @Prop({ type: String, required: true, trim: true, maxlength: 2000 })
+  // May be empty when the comment is only a picture (imageFileId).
+  @Prop({ type: String, default: '', trim: true, maxlength: 2000 })
   content: string;
+
+  // One picture per comment, uploaded with purpose POST_IMAGE and checked READY on create.
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'FileAsset' })
+  imageFileId?: Types.ObjectId;
 
   @Prop({ type: String, enum: Object.values(CommentStatus), default: CommentStatus.PUBLISHED, index: true })
   status: CommentStatus;

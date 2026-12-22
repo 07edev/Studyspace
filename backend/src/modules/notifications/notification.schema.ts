@@ -43,6 +43,13 @@ export class Notification {
   @Prop({ type: 'ObjectId' })
   targetId?: Types.ObjectId;
 
+  // For COMMENT targets: the post to open and, for a reply, the comment it answers.
+  @Prop({ type: 'ObjectId' })
+  postId?: Types.ObjectId;
+
+  @Prop({ type: 'ObjectId' })
+  parentId?: Types.ObjectId;
+
   @Prop({ type: 'ObjectId', required: true, unique: true })
   sourceEventId: Types.ObjectId;
 

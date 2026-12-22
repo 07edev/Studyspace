@@ -57,7 +57,7 @@ afterEach(async () => {
   await act(async () => tree.unmount());
 });
 
-test('preview and download open the file on the API host, not a bare path', async () => {
+test('download opens the file on the API host, not a bare path', async () => {
   const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   const fetcher = jest.fn(async (url: string, init: RequestInit) => {
     const parsed = new URL(url);
@@ -75,13 +75,15 @@ test('preview and download open the file on the API host, not a bare path', asyn
     tab.props.onPress();
   });
   await settle();
-  await press('Chi tiết');
-  await press('Xem trước');
+  const card = tree.root.findAll(n => n.props.testID === 'document-card-d1' && typeof n.props.onPress === 'function')[0];
+  await act(async () => {
+    card.props.onPress();
+  });
+  await settle();
   await press('Tải xuống');
 
   const host = /^https?:\/\/[^/]+/.exec(API_BASE_URL)![0];
   expect(openURL.mock.calls.map(([url]) => url)).toEqual([
-    `${host}/api/v1/files/local/preview-token`,
     `${host}/api/v1/files/local/download-token`,
   ]);
   openURL.mockRestore();
