@@ -48,6 +48,7 @@ import {
 import { useSession } from '../shared/auth/AuthProvider';
 import { features } from '../features/pending/features';
 import { PendingFeature } from '../features/pending/PendingFeatureScreen';
+import { NoelGiftMessage } from '../shared/theme/noel/GiftMessage';
 import { colors } from '../shared/theme/tokens';
 import { AppText, Button, ConfirmDialog, EmptyState, useConfirmHost } from '../shared/ui';
 import { useModal } from './ModalCoordinator';
@@ -56,16 +57,30 @@ import type { ModalRoute, ModalSize } from './types';
 function presentation(
   route: ModalRoute,
   signedIn: boolean,
-): { title: string; size: ModalSize; scrollable?: boolean } {
+): {
+  title: string;
+  size: ModalSize;
+  scrollable?: boolean;
+  /** Không vẽ thanh tiêu đề/nút X chung: nội dung tự vẽ toàn bộ, kể cả nút đóng. */
+  bare?: boolean;
+} {
   switch (route.name) {
     case 'auth':
       return { title: authTitles[route.mode], size: 'F' };
     case 'session-ended':
       return { title: 'Phiên đã kết thúc', size: 'C' };
+    case 'noel-gift':
+      return { title: 'Quà từ ông già Noel', size: 'C', bare: true };
     case 'auth-required':
       return { title: 'Đăng nhập để tiếp tục', size: 'C' };
     case 'feature':
-      if (route.feature === 'favorites' || route.feature === 'suggestions') {
+      if (
+        route.feature === 'favorites' ||
+        route.feature === 'suggestions' ||
+        route.feature === 'my-posts' ||
+        route.feature === 'saved-posts' ||
+        route.feature === 'my-documents'
+      ) {
         return { title: features[route.feature].title, size: 'F', scrollable: false };
       }
       return { title: features[route.feature].title, size: 'L' };
@@ -74,7 +89,7 @@ function presentation(
     case 'document-editor':
       return { title: 'Chia sẻ tài liệu', size: 'F' };
     case 'post-comments':
-      return { title: 'Bình luận', size: 'L' };
+      return { title: 'Chi tiết bài viết', size: 'F' };
     case 'report-content':
       return { title: 'Báo cáo nội dung', size: 'L' };
     case 'document-detail':
@@ -147,6 +162,8 @@ function ModalContent({
   switch (route.name) {
     case 'auth':
       return <AuthModal route={route} onAuthenticated={onContinue} />;
+    case 'noel-gift':
+      return <NoelGiftMessage message={route.message} onClose={close} />;
     case 'session-ended':
       return (
         <View style={styles.content}>
@@ -205,7 +222,7 @@ function ModalContent({
     case 'post-editor':
       return <PostEditorModal postId={route.postId} />;
     case 'document-editor':
-      return <DocumentEditorModal />;
+      return <DocumentEditorModal documentId={route.documentId} />;
     case 'post-comments':
       return <PostCommentsModal postId={route.postId} />;
     case 'report-content':
@@ -357,7 +374,7 @@ export function ModalHost({
     ) : null;
   }
   const covered = !!state.pending || !!request;
-  const { title, size, scrollable = true } = presentation(state.active, session.status === 'authenticated');
+  const { title, size, scrollable = true, bare = false } = presentation(state.active, session.status === 'authenticated');
   return (
     <Modal
       visible
@@ -395,12 +412,9 @@ export function ModalHost({
           <View
             accessibilityElementsHidden={covered}
             importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
-            style={[
-              styles.body,
-              size === 'F' && !scrollable && styles.bodyFlex,
-              covered && styles.hidden,
-            ]}
+            style={[styles.body, size === 'F' && !scrollable && styles.bodyFlex]}
           >
+            {!bare && (
             <View style={styles.header}>
               <AppText variant="heading" style={styles.grow}>
                 {title}
@@ -415,7 +429,15 @@ export function ModalHost({
                 <X size={23} color={colors.ink} />
               </Pressable>
             </View>
-            {scrollable ? (
+            )}
+            {bare ? (
+              <ModalContent
+                key={state.revision}
+                route={state.active}
+                onGuest={onWelcome}
+                onContinue={onContinue}
+              />
+            ) : scrollable ? (
               <ScrollView
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={styles.scroll}
@@ -438,29 +460,40 @@ export function ModalHost({
               </View>
             )}
           </View>
-          {request && (
-            <ConfirmDialog
-              {...request}
-              onConfirm={() => answer(true)}
-              onCancel={() => answer(false)}
-            />
-          )}
-          {!request && state.pending && (
-            <View style={styles.confirm}>
-              <AppText variant="heading">Rời khỏi form?</AppText>
-              <AppText muted>
-                Những thay đổi chưa lưu sẽ bị bỏ. Bạn có muốn tiếp tục chỉnh
-                sửa?
-              </AppText>
-              <Button title="Tiếp tục chỉnh sửa" onPress={stay} />
-              <Button
-                title="Bỏ thay đổi"
-                variant="secondary"
-                onPress={discard}
-              />
-            </View>
-          )}
         </SafeAreaView>
+        {/* Câu hỏi xác nhận nổi giữa màn hình trên form (vẫn trong Modal này, không mở Modal native thứ hai). */}
+        {covered && (
+          <View style={[StyleSheet.absoluteFill, styles.overlay, styles.center]}>
+            <Pressable
+              accessible={false}
+              style={StyleSheet.absoluteFill}
+              onPress={request ? () => answer(false) : stay}
+            />
+            <View style={[styles.panel, styles.compact]} testID="modal-confirm">
+              {request ? (
+                <ConfirmDialog
+                  {...request}
+                  onConfirm={() => answer(true)}
+                  onCancel={() => answer(false)}
+                />
+              ) : (
+                <View accessibilityViewIsModal style={styles.confirm}>
+                  <AppText variant="heading">Rời khỏi form?</AppText>
+                  <AppText muted>
+                    Những thay đổi chưa lưu sẽ bị bỏ. Bạn có muốn tiếp tục chỉnh
+                    sửa?
+                  </AppText>
+                  <Button title="Tiếp tục chỉnh sửa" onPress={stay} />
+                  <Button
+                    title="Bỏ thay đổi"
+                    variant="secondary"
+                    onPress={discard}
+                  />
+                </View>
+              )}
+            </View>
+          </View>
+        )}
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -486,7 +519,6 @@ const styles = StyleSheet.create({
   body: { flexShrink: 1 },
   bodyFlex: { flex: 1 },
   flexBody: { flex: 1 },
-  hidden: { display: 'none' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

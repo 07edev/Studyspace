@@ -3,11 +3,13 @@ import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model, Types } from 'mongoose';
 import { ApiException } from '../../common/api-error';
 import type { IdentityContext } from '../../common/identity';
-import { pageParams, toPage } from '../../common/utils/page';
+import { escapeRegex, pageParams, toPage } from '../../common/utils/page';
+import { AuthorDirectory, type PublicAuthor } from '../authors/author-directory.service';
 import { AuditService } from '../audit/audit.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { Post, PostStatus } from '../posts/post.schema';
 import { Comment, CommentStatus } from './comment.schema';
+import { CommentLike } from './comment-like.schema';
 import {
   AdminCommentsQuery,
   CommentModerationDto,
@@ -24,6 +26,7 @@ type CommentRecord = {
   content: string;
   status: CommentStatus;
   replyCount?: number;
+  likesCount?: number;
   version?: number;
   createdAt: Date;
   updatedAt: Date;
@@ -38,9 +41,11 @@ const forbidden = () => new ApiException(403, 'FORBIDDEN', 'Bạn không có quy
 export class CommentsService {
   constructor(
     @InjectModel(Comment.name) private readonly comments: Model<Comment>,
+    @InjectModel(CommentLike.name) private readonly likes: Model<CommentLike>,
     @InjectModel(Post.name) private readonly posts: Model<Post>,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
+    private readonly authors: AuthorDirectory,
   ) {}
 
   private id(value: string) {
@@ -68,7 +73,7 @@ export class CommentsService {
     return comment.version ?? 1;
   }
 
-  async list(postId: string, query: CommentsQuery) {
+  async list(postId: string, query: CommentsQuery, viewerId?: string) {
     const post = await this.posts.findOne({
       _id: this.id(postId),
       status: PostStatus.PUBLISHED,
@@ -97,7 +102,18 @@ export class CommentsService {
       this.comments.find(filter).sort({ createdAt: 1, _id: 1 }).skip(skip).limit(limit).lean(),
       this.comments.countDocuments(filter),
     ]);
-    return toPage(rows.map(row => this.present(row)), total, page, limit);
+    const liked = viewerId && rows.length
+      ? await this.likes.find({
+          userId: this.id(viewerId),
+          commentId: { $in: rows.map(row => row._id) },
+        }).distinct('commentId')
+      : [];
+    return toPage(
+      await this.presentMany(rows, false, new Set(liked.map(String))),
+      total,
+      page,
+      limit,
+    );
   }
 
   async adminList(query: AdminCommentsQuery) {
@@ -105,17 +121,27 @@ export class CommentsService {
     const filter: Record<string, unknown> = {};
     if (query.postId) filter.postId = this.id(query.postId);
     if (query.status) filter.status = query.status;
+    if (query.q?.trim()) filter.content = new RegExp(escapeRegex(query.q.trim()), 'i');
     const [rows, total] = await Promise.all([
       this.comments.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
       this.comments.countDocuments(filter),
     ]);
-    return toPage(rows.map(row => this.present(row, true)), total, page, limit);
+    return toPage(await this.presentMany(rows, true), total, page, limit);
   }
 
   async adminDetail(commentId: string) {
     const comment = await this.comments.findById(this.id(commentId)).lean();
     if (!comment) throw notFound();
-    return this.present(comment, true);
+    // A38: the moderator sees the comment with its thread context, even when the post is hidden.
+    const [post, parent] = await Promise.all([
+      this.posts.findById(comment.postId).select('title status authorId').lean(),
+      comment.parentId ? this.comments.findById(comment.parentId).lean() : null,
+    ]);
+    return {
+      ...(await this.presentOne(comment, true)),
+      post: post ? { id: String(post._id), title: post.title, status: post.status } : undefined,
+      parent: parent ? await this.presentOne(parent, true) : undefined,
+    };
   }
 
   async moderate(
@@ -130,8 +156,14 @@ export class CommentsService {
     const expectedStatus = dto.action === 'HIDE' ? CommentStatus.PUBLISHED : CommentStatus.HIDDEN;
     const nextStatus = dto.action === 'HIDE' ? CommentStatus.HIDDEN : CommentStatus.PUBLISHED;
     const currentVersion = comment.version ?? 1;
-    if (currentVersion !== dto.expectedVersion || comment.status !== expectedStatus) {
-      throw new ApiException(409, 'VERSION_CONFLICT', 'Bình luận đã được cập nhật hoặc không thể chuyển trạng thái này.');
+    const expectedVersion = dto.expectedVersion ?? currentVersion;
+    if (comment.status !== expectedStatus) {
+      throw new ApiException(409, 'INVALID_STATE_TRANSITION', dto.action === 'HIDE'
+        ? 'Chỉ có thể ẩn bình luận đang hiển thị.'
+        : 'Chỉ có thể khôi phục bình luận đang bị ẩn.');
+    }
+    if (currentVersion !== expectedVersion) {
+      throw new ApiException(409, 'VERSION_CONFLICT', 'Bình luận đã được cập nhật bởi người khác. Vui lòng tải lại.');
     }
     if (nextStatus === CommentStatus.PUBLISHED) {
       const post = await this.posts.findOne({ _id: comment.postId, status: PostStatus.PUBLISHED }).select('_id');
@@ -141,11 +173,11 @@ export class CommentsService {
       {
         _id: id,
         status: expectedStatus,
-        ...(dto.expectedVersion === 1
+        ...(expectedVersion === 1
           ? { $or: [{ version: 1 }, { version: { $exists: false } }] }
-          : { version: dto.expectedVersion }),
+          : { version: expectedVersion }),
       },
-      { $set: { status: nextStatus, version: dto.expectedVersion + 1 } },
+      { $set: { status: nextStatus, version: expectedVersion + 1 } },
       { returnDocument: 'after' },
     );
     if (!updated) throw new ApiException(409, 'VERSION_CONFLICT', 'Bình luận đã được cập nhật bởi người khác.');
@@ -186,7 +218,7 @@ export class CommentsService {
         reason: dto.reason,
       },
     });
-    return this.present(updated.toObject());
+    return this.presentOne(updated.toObject(), true);
   }
 
   async create(postId: string, userId: string, dto: CreateCommentDto) {
@@ -242,7 +274,7 @@ export class CommentsService {
         },
       });
     }));
-    return this.present(comment.toObject());
+    return this.presentOne(comment.toObject());
   }
 
   async update(commentId: string, userId: string, dto: PatchCommentDto) {
@@ -255,7 +287,7 @@ export class CommentsService {
     comment.content = dto.content;
     comment.version = (comment.version ?? 1) + 1;
     await comment.save();
-    return this.present(comment.toObject());
+    return this.presentOne(comment.toObject());
   }
 
   async remove(commentId: string, userId: string) {
@@ -284,15 +316,83 @@ export class CommentsService {
     }
   }
 
-  private present(comment: CommentRecord, includeModerated = false) {
+  async like(commentId: string, userId: string) {
+        const id = this.id(commentId);
+        const comment = await this.comments.findOne({
+          _id: id,
+          status: CommentStatus.PUBLISHED,
+        }).select('_id');
+        if (!comment) throw notFound();
+        try {
+          const result = await this.likes.updateOne(
+            { userId: this.id(userId), commentId: id },
+            { $setOnInsert: { userId: this.id(userId), commentId: id } },
+            { upsert: true },
+          );
+          if (result.upsertedCount) {
+            await this.comments.updateOne({ _id: id }, { $inc: { likesCount: 1 } });
+          }
+        } catch (error) {
+          if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 11000) {
+            throw error;
+          }
+        }
+        return { liked: true };
+  }
+
+  async unlike(commentId: string, userId: string) {
+        const id = this.id(commentId);
+        const comment = await this.comments.findOne({
+          _id: id,
+          status: CommentStatus.PUBLISHED,
+        }).select('_id');
+        if (!comment) throw notFound();
+        const removed = await this.likes.deleteOne({ userId: this.id(userId), commentId: id });
+        if (removed.deletedCount) {
+          await this.comments.updateOne(
+            { _id: id, likesCount: { $gt: 0 } },
+            { $inc: { likesCount: -1 } },
+          );
+        }
+  }
+
+  private async presentOne(comment: CommentRecord, includeModerated = false) {
+    return this.present(comment, await this.authors.one(String(comment.authorId)), includeModerated);
+  }
+
+  private async presentMany(
+    rows: CommentRecord[],
+    includeModerated = false,
+    liked = new Set<string>(),
+  ) {
+    const authors = await this.authors.many(rows.map(row => String(row.authorId)));
+    return rows.map(row =>
+      this.present(
+        row,
+        authors.get(String(row.authorId))!,
+        includeModerated,
+        liked.has(String(row._id)),
+      ),
+    );
+  }
+
+  private present(
+    comment: CommentRecord,
+    author: PublicAuthor,
+    includeModerated = false,
+    isLiked = false,
+  ) {
     return {
       id: String(comment._id),
       postId: String(comment.postId),
       parentId: comment.parentId ? String(comment.parentId) : undefined,
+      author,
       authorId: String(comment.authorId),
       content: includeModerated || comment.status === CommentStatus.PUBLISHED ? comment.content : '',
       status: comment.status,
       replyCount: comment.replyCount ?? 0,
+      likesCount: comment.likesCount ?? 0,
+      isLiked,
       version: comment.version ?? 1,
       createdAt: comment.createdAt,
       updatedAt: comment.updatedAt,

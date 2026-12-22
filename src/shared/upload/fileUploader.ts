@@ -3,7 +3,7 @@ import type { SessionManager } from '../auth/sessionManager';
 import { resolveApiUrl } from '../config';
 import type { FileUploader, PickedFile } from './types';
 
-export type UploadPurpose = 'POST_IMAGE' | 'DOCUMENT' | 'EVIDENCE';
+export type UploadPurpose = 'POST_IMAGE' | 'POST_VIDEO' | 'DOCUMENT' | 'EVIDENCE';
 
 type UploadInit = {
   id: string;
@@ -18,6 +18,7 @@ const MIME_TYPES = [
   types.pptx,
   types.xlsx,
   types.plainText,
+  types.video,
 ];
 
 export function createFileUploader(

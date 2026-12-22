@@ -12,6 +12,7 @@ import { FilesService } from '../files/files.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { StatsRegistry } from '../stats/stats.registry';
 import { DocumentsService } from '../documents/documents.service';
+import { AuthorDirectory, type PublicAuthor } from '../authors/author-directory.service';
 import { Post, PostStatus } from './post.schema';
 import { PostLike } from './post-like.schema';
 import { PostSave } from './post-save.schema';
@@ -26,6 +27,7 @@ type PostRecord = {
   subjectIds?: Types.ObjectId[];
   tags?: string[];
   imageFileIds?: Types.ObjectId[];
+  videoFileIds?: Types.ObjectId[];
   documentIds?: Types.ObjectId[];
   status: PostStatus;
   likesCount?: number;
@@ -54,6 +56,7 @@ export class PostsService implements OnModuleInit {
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
     private readonly stats: StatsRegistry,
+    private readonly authors: AuthorDirectory,
     private readonly userContent: UserContentRegistry,
   ) {}
 
@@ -67,6 +70,12 @@ export class PostsService implements OnModuleInit {
       Boolean(await this.posts.exists({
         status: PostStatus.PUBLISHED,
         imageFileIds: new Types.ObjectId(file.id),
+      })),
+    );
+    this.fileAccess.register(FilePurpose.POST_VIDEO, 'posts', async file =>
+      Boolean(await this.posts.exists({
+        status: PostStatus.PUBLISHED,
+        videoFileIds: new Types.ObjectId(file.id),
       })),
     );
     this.stats.register({
@@ -144,7 +153,7 @@ export class PostsService implements OnModuleInit {
     const likedSet = new Set(liked.map(String));
     const savedSet = new Set(saved.map(String));
     return toPage(
-      rows.map(row => this.present(row, likedSet.has(String(row._id)), savedSet.has(String(row._id)))),
+      await this.presentMany(rows, likedSet, savedSet),
       total,
       page,
       limit,
@@ -166,13 +175,13 @@ export class PostsService implements OnModuleInit {
       this.posts.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
       this.posts.countDocuments(filter),
     ]);
-    return toPage(rows.map(row => this.present(row, false, false)), total, page, limit);
+    return toPage(await this.presentMany(rows), total, page, limit);
   }
 
   async adminDetail(postId: string) {
     const post = await this.posts.findById(this.objectId(postId)).lean();
     if (!post) throw notFound();
-    return this.present(post, false, false);
+    return this.presentOne(post);
   }
 
   async moderate(
@@ -188,19 +197,26 @@ export class PostsService implements OnModuleInit {
     const expectedStatus = dto.action === 'HIDE' ? PostStatus.PUBLISHED : PostStatus.HIDDEN;
     const nextStatus = dto.action === 'HIDE' ? PostStatus.HIDDEN : PostStatus.PUBLISHED;
     const currentVersion = current.version ?? 1;
-    if (currentVersion !== dto.expectedVersion || from !== expectedStatus) {
-      throw new ApiException(409, 'VERSION_CONFLICT', 'Bài viết đã được cập nhật hoặc không thể chuyển trạng thái này.');
+    // ContentModerate (spec) has no version; when the Web Admin sends one it is enforced.
+    const expectedVersion = dto.expectedVersion ?? currentVersion;
+    if (from !== expectedStatus) {
+      throw new ApiException(409, 'INVALID_STATE_TRANSITION', dto.action === 'HIDE'
+        ? 'Chỉ có thể ẩn bài viết đang được đăng.'
+        : 'Chỉ có thể khôi phục bài viết đang bị ẩn.');
+    }
+    if (currentVersion !== expectedVersion) {
+      throw new ApiException(409, 'VERSION_CONFLICT', 'Bài viết đã được cập nhật bởi người khác. Vui lòng tải lại.');
     }
     if (nextStatus === PostStatus.PUBLISHED) this.assertPublishable(current.title, current.content);
     const updated = await this.posts.findOneAndUpdate(
       {
         _id: id,
         status: expectedStatus,
-        ...(dto.expectedVersion === 1
+        ...(expectedVersion === 1
           ? { $or: [{ version: 1 }, { version: { $exists: false } }] }
-          : { version: dto.expectedVersion }),
+          : { version: expectedVersion }),
       },
-      { $set: { status: nextStatus, version: dto.expectedVersion + 1 } },
+      { $set: { status: nextStatus, version: expectedVersion + 1 } },
       { returnDocument: 'after' },
     );
     if (!updated) throw new ApiException(409, 'VERSION_CONFLICT', 'Bài viết đã được cập nhật bởi người khác.');
@@ -226,7 +242,7 @@ export class PostsService implements OnModuleInit {
         reason: dto.reason,
       },
     });
-    return this.present(updated.toObject(), false, false);
+    return this.presentOne(updated.toObject());
   }
 
   async detail(postId: string, viewerId?: string) {
@@ -245,7 +261,7 @@ export class PostsService implements OnModuleInit {
           this.saves.exists({ userId: this.objectId(viewerId), postId: post._id }),
         ])
       : [false, false];
-    return this.present(post, Boolean(liked), Boolean(saved));
+    return this.presentOne(post, Boolean(liked), Boolean(saved));
   }
 
   async reportableOwner(postId: string) {
@@ -265,7 +281,7 @@ export class PostsService implements OnModuleInit {
 
   async create(userId: string, dto: CreatePostDto) {
     if (dto.status === PostStatus.PUBLISHED) this.assertPublishable(dto.title, dto.content);
-    await this.assertAttachments(userId, dto.imageFileIds, dto.documentIds);
+    await this.assertAttachments(userId, dto.imageFileIds, dto.videoFileIds, dto.documentIds);
     const post = await this.posts.create({
       authorId: this.objectId(userId),
       title: dto.title,
@@ -274,10 +290,11 @@ export class PostsService implements OnModuleInit {
       subjectIds: (dto.subjectIds ?? []).map(id => this.objectId(id)),
       tags: (dto.tags ?? []).map(tag => tag.trim()).filter(Boolean),
       imageFileIds: (dto.imageFileIds ?? []).map(id => this.objectId(id)),
+      videoFileIds: (dto.videoFileIds ?? []).map(id => this.objectId(id)),
       documentIds: (dto.documentIds ?? []).map(id => this.objectId(id)),
       status: dto.status,
     });
-    return this.present(post.toObject(), false, false);
+    return this.presentOne(post.toObject());
   }
 
   async mine(userId: string, query: PostsQuery) {
@@ -290,7 +307,7 @@ export class PostsService implements OnModuleInit {
       this.posts.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
       this.posts.countDocuments(filter),
     ]);
-    return toPage(rows.map(row => this.present(row, false, false)), total, page, limit);
+    return toPage(await this.presentMany(rows), total, page, limit);
   }
 
   userContentCount(userId: string) {
@@ -313,7 +330,7 @@ export class PostsService implements OnModuleInit {
     const nextContent = dto.content ?? post.content;
     const nextStatus = dto.status ?? post.status;
     if (nextStatus === PostStatus.PUBLISHED) this.assertPublishable(nextTitle, nextContent);
-    await this.assertAttachments(userId, dto.imageFileIds, dto.documentIds);
+    await this.assertAttachments(userId, dto.imageFileIds, dto.videoFileIds, dto.documentIds);
 
     if (dto.title !== undefined) post.title = dto.title;
     if (dto.content !== undefined) post.content = dto.content;
@@ -322,10 +339,11 @@ export class PostsService implements OnModuleInit {
     if (dto.tags !== undefined) post.tags = dto.tags.map(tag => tag.trim()).filter(Boolean);
     if (dto.subjectIds !== undefined) post.subjectIds = dto.subjectIds.map(id => this.objectId(id));
     if (dto.imageFileIds !== undefined) post.imageFileIds = dto.imageFileIds.map(id => this.objectId(id));
+    if (dto.videoFileIds !== undefined) post.videoFileIds = dto.videoFileIds.map(id => this.objectId(id));
     if (dto.documentIds !== undefined) post.documentIds = dto.documentIds.map(id => this.objectId(id));
     post.version = (post.version ?? 1) + 1;
     await post.save();
-    return this.present(post.toObject(), false, false);
+    return this.presentOne(post.toObject());
   }
 
   async remove(userId: string, postId: string) {
@@ -415,21 +433,48 @@ export class PostsService implements OnModuleInit {
     const rows = await this.posts.find({ _id: { $in: ids }, status: PostStatus.PUBLISHED }).lean();
     const byId = new Map(rows.map(row => [String(row._id), row]));
     const ordered = ids.map(id => byId.get(String(id))).filter((row): row is NonNullable<typeof row> => !!row);
-    return toPage(ordered.map(row => this.present(row, false, true)), total, page, limit);
+    const likedIds = ordered.length
+      ? await this.likes.find({ userId: this.objectId(userId), postId: { $in: ordered.map(row => row._id) } }).distinct('postId')
+      : [];
+    const savedSet = new Set(ordered.map(row => String(row._id)));
+    return toPage(await this.presentMany(ordered, new Set(likedIds.map(String)), savedSet), total, page, limit);
   }
 
-  private async assertAttachments(userId: string, imageFileIds?: string[], documentIds?: string[]) {
+  private async assertAttachments(
+    userId: string,
+    imageFileIds?: string[],
+    videoFileIds?: string[],
+    documentIds?: string[],
+  ) {
     await Promise.all([
       ...(imageFileIds ?? []).map(fileId =>
         this.files.assertReadyForPurpose(fileId, userId, FilePurpose.POST_IMAGE),
+      ),
+      ...(videoFileIds ?? []).map(fileId =>
+        this.files.assertReadyForPurpose(fileId, userId, FilePurpose.POST_VIDEO),
       ),
       ...(documentIds ?? []).map(documentId => this.documents.assertPublicAttachable(documentId)),
     ]);
   }
 
-  private present(post: PostRecord, liked: boolean, saved: boolean) {
+  private async presentOne(post: PostRecord, isLiked = false, isSaved = false) {
+    return this.present(post, await this.authors.one(String(post.authorId)), isLiked, isSaved);
+  }
+
+  private async presentMany(rows: PostRecord[], liked = new Set<string>(), saved = new Set<string>()) {
+    const authors = await this.authors.many(rows.map(row => String(row.authorId)));
+    return rows.map(row => this.present(
+      row,
+      authors.get(String(row.authorId))!,
+      liked.has(String(row._id)),
+      saved.has(String(row._id)),
+    ));
+  }
+
+  private present(post: PostRecord, author: PublicAuthor, isLiked: boolean, isSaved: boolean) {
     return {
       id: String(post._id),
+      author,
       authorId: String(post.authorId),
       title: post.title,
       content: post.content,
@@ -437,13 +482,14 @@ export class PostsService implements OnModuleInit {
       subjectIds: (post.subjectIds ?? []).map(String),
       tags: post.tags ?? [],
       imageFileIds: (post.imageFileIds ?? []).map(String),
+      videoFileIds: (post.videoFileIds ?? []).map(String),
       documentIds: (post.documentIds ?? []).map(String),
       status: post.status,
       likesCount: post.likesCount ?? 0,
       commentsCount: post.commentsCount ?? 0,
       version: post.version ?? 1,
-      liked,
-      saved,
+      isLiked,
+      isSaved,
       createdAt: post.createdAt,
       updatedAt: post.updatedAt,
     };

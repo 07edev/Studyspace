@@ -28,12 +28,15 @@ export type ModalRoute =
       resendIn?: number;
     }
   | { name: 'session-ended'; reason: 'expired' | 'suspended' }
+  /** Thông điệp trong hộp quà của ông già Noel (giao diện sự kiện Noel). */
+  | { name: 'noel-gift'; message: string }
   | { name: 'auth-required'; reason: string }
   | { name: 'feature'; feature: FeatureId }
   | { name: 'post-editor'; postId?: string }
-  | { name: 'document-editor' }
+  | { name: 'document-editor'; documentId?: string }
   | { name: 'post-comments'; postId: string }
-  | { name: 'report-content'; targetType: 'POST' | 'COMMENT' | 'DOCUMENT'; targetId: string }
+  // U54 (TV3). TV2 opens it for PLACE/REVIEW, TV1 for USER.
+  | { name: 'report-content'; targetType: 'PLACE' | 'REVIEW' | 'POST' | 'COMMENT' | 'DOCUMENT' | 'USER'; targetId: string }
   | { name: 'document-detail'; documentId: string }
   // U46 edit profile / U05 complete profile right after sign-up.
   | { name: 'profile-edit'; mode?: 'edit' | 'complete' }

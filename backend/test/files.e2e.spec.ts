@@ -126,8 +126,10 @@ describe('Uploads', () => {
       fileName: 'notes.pdf',
       contentType: 'application/pdf',
       sizeBytes: 100,
-    }).expect(422);
-    await initAvatar(owner, 10_000_001).expect(422);
+    }).expect(415).expect(res => expect(res.body.error.code).toBe('FILE_TYPE_UNSUPPORTED'));
+    await initAvatar(owner, 10_000_001)
+      .expect(413)
+      .expect(res => expect(res.body.error.code).toBe('FILE_TOO_LARGE'));
 
     storage.configured = false;
     await initAvatar(owner).expect(503);
@@ -138,6 +140,26 @@ describe('Uploads', () => {
       contentType: 'image/jpeg',
       sizeBytes: 3,
     }).expect(401);
+  });
+
+  it('accepts POST_VIDEO and marks a valid MP4 READY', async () => {
+    const owner = await env.createUser();
+    const init = await call('post', '/files/uploads', owner, {
+      purpose: 'POST_VIDEO',
+      fileName: 'study.mp4',
+      contentType: 'video/mp4',
+      sizeBytes: 12,
+    }).expect(201);
+    const stored = await assets.findById(init.body.data.id).select('+storageKey').lean();
+    expect(stored?.storageKey).toBeTruthy();
+    storage.objects.set(stored!.storageKey, {
+      bytes: Buffer.from([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70, 0, 0, 0, 0]),
+      contentType: 'video/mp4',
+    });
+    const ready = await call('post', `/files/uploads/${init.body.data.id}/complete`, owner).expect(200);
+    expect(ready.body.data).toMatchObject({ purpose: 'POST_VIDEO', status: 'READY' });
+    const access = await call('get', `/files/${init.body.data.id}/access`, owner).expect(200);
+    expect(access.body.data.previewSupported).toBe(true);
   });
 
   it('rejects content-type mismatches and malware without ever marking the file READY', async () => {
@@ -169,5 +191,8 @@ describe('Uploads', () => {
     await call('get', `/files/uploads/${init.body.data.id}`, other).expect(404);
     await call('delete', `/files/uploads/${init.body.data.id}`, other).expect(404);
     expect(storage.objects.size).toBe(1);
+    await call('get', '/files/000000000000000000000000/access', owner)
+      .expect(404)
+      .expect(res => expect(res.body.error.code).toBe('NOT_FOUND'));
   });
 });

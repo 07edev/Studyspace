@@ -14,6 +14,7 @@ jest.mock('@react-native-documents/picker', () => ({
     pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     plainText: 'text/plain',
+    video: 'video/*',
   },
   errorCodes: {OPERATION_CANCELED: 'OPERATION_CANCELED'},
   isErrorWithCode: error =>
@@ -63,3 +64,20 @@ jest.mock('react-native-webview', () => {
   );
   return { __esModule: true, WebView: MockWebView, default: MockWebView };
 });
+
+jest.mock('react-native-video', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return {
+    __esModule: true,
+    default: props => React.createElement(View, props),
+    ResizeMode: { CONTAIN: 'contain', COVER: 'cover', STRETCH: 'stretch' },
+  };
+});
+
+// Test chạy theo ngày thật; ép tắt giao diện Noel để các test giữ giao diện gốc.
+// __tests__/noelTheme.test.tsx tự mock lại để kiểm tra chế độ tự động.
+jest.mock('./src/shared/theme/noel/noelConfig', () => ({
+  ...jest.requireActual('./src/shared/theme/noel/noelConfig'),
+  NOEL_MODE: 'force-off',
+}));

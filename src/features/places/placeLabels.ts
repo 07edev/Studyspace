@@ -68,11 +68,11 @@ export const SUGGESTION_STATUS_LABEL: Record<SuggestionStatus, string> = {
 export const SUGGESTABLE_FIELDS: { path: string; label: string; placeholder: string }[] = [
   { path: 'name', label: 'Tên địa điểm', placeholder: 'Nhập tên mới' },
   { path: 'address.line1', label: 'Địa chỉ', placeholder: 'Số nhà, tên đường' },
-  { path: 'phone', label: 'Số điện thoại', placeholder: '+84901234567' },
-  { path: 'website', label: 'Website', placeholder: 'https://...' },
-  { path: 'description', label: 'Mô tả', placeholder: 'Mô tả ngắn về không gian học tập' },
-  { path: 'quietLevel', label: 'Độ yên tĩnh', placeholder: 'VERY_QUIET / QUIET / MODERATE / NOISY' },
-  { path: 'studySuitability', label: 'Phù hợp học tập', placeholder: 'SOLO / GROUP / BOTH' },
+  { path: 'phone', label: 'Số điện thoại', placeholder: 'Ví dụ: +84901234567' },
+  { path: 'website', label: 'Trang web', placeholder: 'Ví dụ: studyspace.vn' },
+  { path: 'description', label: 'Mô tả', placeholder: 'Không gian, Wi-Fi, ổ cắm, chỗ ngồi…' },
+  { path: 'quietLevel', label: 'Độ yên tĩnh', placeholder: 'Chọn mức độ yên tĩnh' },
+  { path: 'studySuitability', label: 'Hình thức học phù hợp', placeholder: 'Chọn hình thức học' },
 ];
 
 export const formatAddress = (address?: Address): string =>

@@ -1,16 +1,21 @@
 import React from 'react';
 import { Image, StyleSheet, View } from 'react-native';
+import { LogoSantaHat, useLogoSource } from '../theme/noel';
 import { colors } from '../theme/tokens';
 import { AppText } from './AppText';
 
 export function Brand() {
+  const logo = useLogoSource();
   return (
     <View style={styles.row}>
-      <Image
-        source={require('../../assets/logo-mark.png')}
-        style={styles.mark}
-        accessible={false}
-      />
+      <View>
+        <Image
+          source={logo}
+          style={styles.mark}
+          accessible={false}
+        />
+        <LogoSantaHat />
+      </View>
       <AppText variant="heading">
         StudySpace
         <AppText variant="heading" style={styles.dot}>

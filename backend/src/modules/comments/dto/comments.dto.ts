@@ -27,6 +27,9 @@ export class CommentsQuery extends PageQuery {
 }
 
 export class AdminCommentsQuery extends PageQuery {
+  @IsOptional() @IsString() @MaxLength(100)
+  q?: string;
+
   @IsOptional() @IsString() @Matches(OBJECT_ID)
   postId?: string;
 
@@ -41,6 +44,7 @@ export class CommentModerationDto {
   @trim() @IsString() @MinLength(10) @MaxLength(1000)
   reason: string;
 
-  @Type(() => Number) @IsInt() @Min(1) @Max(1_000_000)
-  expectedVersion: number;
+  // ContentModerate has no version in the spec; when sent it is enforced (409 VERSION_CONFLICT).
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1_000_000)
+  expectedVersion?: number;
 }

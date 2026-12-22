@@ -1,16 +1,19 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuditModule } from '../audit/audit.module';
+import { AuthorsModule } from '../authors/authors.module';
 import { CommentsModule } from '../comments/comments.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { FilesModule } from '../files/files.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { PostsModule } from '../posts/posts.module';
+import { UsersModule } from '../users/users.module';
 import { AdminReportsController } from './admin-reports.controller';
+import { ReportTargetRegistry } from './ports';
 import { Report, ReportSchema } from './report.schema';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
-import { ReportableTargetRef, Tv3ReportableTargetRef } from './ports';
+import { Tv3ReportTargets } from './tv3-report-targets';
 
 @Module({
   imports: [
@@ -19,15 +22,14 @@ import { ReportableTargetRef, Tv3ReportableTargetRef } from './ports';
     CommentsModule,
     DocumentsModule,
     FilesModule,
+    UsersModule,
+    AuthorsModule,
     AuditModule,
     OutboxModule,
   ],
   controllers: [ReportsController, AdminReportsController],
-  providers: [
-    ReportsService,
-    Tv3ReportableTargetRef,
-    { provide: ReportableTargetRef, useExisting: Tv3ReportableTargetRef },
-  ],
-  exports: [ReportsService],
+  providers: [ReportsService, ReportTargetRegistry, Tv3ReportTargets],
+  // ReportTargetRegistry is exported so TV2 (PLACE, REVIEW) can register its report targets.
+  exports: [ReportsService, ReportTargetRegistry],
 })
 export class ReportsModule {}

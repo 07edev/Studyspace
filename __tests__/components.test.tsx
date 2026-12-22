@@ -593,4 +593,3 @@ describe('UploadPicker', () => {
     expect(text()).not.toContain('Đã tải lên');
   });
 });
-

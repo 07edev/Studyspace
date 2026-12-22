@@ -13,14 +13,19 @@ import { FilesService } from '../files/files.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { StatsRegistry } from '../stats/stats.registry';
 import { TaxonomyRef } from '../users/ports';
-import { UsersService } from '../users/users.service';
+import { AuthorDirectory } from '../authors/author-directory.service';
 import {
   Document,
   DocumentFormat,
   DocumentStatus,
   DocumentVisibility,
 } from './document.schema';
-import { DocumentModerationDto, DocumentWriteDto, DocumentsQuery } from './dto/documents.dto';
+import {
+  DocumentModerationDto,
+  DocumentPatchDto,
+  DocumentWriteDto,
+  DocumentsQuery,
+} from './dto/documents.dto';
 
 type DocumentRecord = Document & { _id: Types.ObjectId };
 
@@ -40,7 +45,7 @@ export class DocumentsService implements OnModuleInit {
     @InjectModel(Document.name) private readonly documents: Model<Document>,
     private readonly files: FilesService,
     private readonly taxonomy: TaxonomyRef,
-    private readonly users: UsersService,
+    private readonly authors: AuthorDirectory,
     private readonly fileAccess: FileAccessRegistry,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
@@ -109,7 +114,7 @@ export class DocumentsService implements OnModuleInit {
       visibility: DocumentVisibility.PUBLIC,
     }).select('_id');
     if (!document) {
-      throw new ApiException(422, 'DOCUMENT_NOT_AVAILABLE', 'Chỉ có thể đính kèm tài liệu công khai đã được duyệt.');
+      throw new ApiException(422, 'DOCUMENT_NOT_APPROVED', 'Chỉ có thể đính kèm tài liệu công khai đã được duyệt.');
     }
   }
 
@@ -135,7 +140,10 @@ export class DocumentsService implements OnModuleInit {
 
   async create(authorId: string, dto: DocumentWriteDto) {
     if (dto.shareRightsConfirmed !== true) {
-      throw new ApiException(422, 'COPYRIGHT_CONFIRMATION_REQUIRED', 'Bạn cần xác nhận quyền chia sẻ tài liệu.');
+      const message = 'Bạn cần xác nhận quyền chia sẻ tài liệu.';
+      throw new ApiException(422, 'COPYRIGHT_CONFIRMATION_REQUIRED', message, [
+        { field: 'shareRightsConfirmed', rule: 'equals', message },
+      ]);
     }
     if (dto.subjectId || dto.majorId) {
       await this.taxonomy.assertValid({ majorId: dto.majorId });
@@ -160,6 +168,52 @@ export class DocumentsService implements OnModuleInit {
       version: 1,
     });
     return this.present(document);
+  }
+
+  async update(authorId: string, documentId: string, dto: DocumentPatchDto) {
+    const document = await this.documents.findById(this.objectId(documentId));
+    if (!document || document.status === DocumentStatus.DELETED) throw notFound();
+    if (String(document.authorId) !== authorId) throw forbidden();
+    if (Object.values(dto).every(value => value === undefined)) {
+      throw new ApiException(422, 'VALIDATION_ERROR', 'Cần cung cấp ít nhất một trường để cập nhật.');
+    }
+    if (dto.subjectId || dto.majorId) {
+      await this.taxonomy.assertValid({ majorId: dto.majorId });
+    }
+    if (dto.fileId) {
+      const file = await this.files.assertReadyForPurpose(dto.fileId, authorId, FilePurpose.DOCUMENT);
+      const format = formatByMime[file.contentType];
+      if (!format) {
+        throw new ApiException(422, 'FILE_TYPE_UNSUPPORTED', 'Định dạng tài liệu không được hỗ trợ.');
+      }
+      document.fileId = this.objectId(dto.fileId);
+      document.fileName = file.fileName;
+      document.format = format;
+      document.sizeBytes = file.sizeBytes;
+    }
+    if (dto.title !== undefined) document.title = dto.title;
+    if (dto.description !== undefined) document.description = dto.description;
+    if (dto.subjectId !== undefined) document.subjectId = this.objectId(dto.subjectId);
+    if (dto.majorId !== undefined) document.majorId = this.objectId(dto.majorId);
+    if (dto.category !== undefined) document.category = dto.category;
+    if (dto.visibility !== undefined) document.visibility = dto.visibility;
+    if (dto.shareRightsConfirmed !== undefined) document.shareRightsConfirmed = dto.shareRightsConfirmed;
+    document.status = DocumentStatus.PENDING;
+    document.reviewedAt = undefined;
+    document.reviewedBy = undefined;
+    document.rejectionReason = undefined;
+    document.version = (document.version ?? 1) + 1;
+    await document.save();
+    return this.present(document);
+  }
+
+  async remove(authorId: string, documentId: string) {
+    const document = await this.documents.findById(this.objectId(documentId));
+    if (!document || document.status === DocumentStatus.DELETED) throw notFound();
+    if (String(document.authorId) !== authorId) throw forbidden();
+    document.status = DocumentStatus.DELETED;
+    document.version = (document.version ?? 1) + 1;
+    await document.save();
   }
 
   async mine(authorId: string, query: DocumentsQuery) {
@@ -221,7 +275,15 @@ export class DocumentsService implements OnModuleInit {
     if (document.format !== DocumentFormat.PDF) {
       throw new ApiException(415, 'PREVIEW_UNSUPPORTED', 'Chỉ hỗ trợ xem trước PDF.');
     }
-    return this.files.createAccess(String(document.fileId), actor);
+    try {
+      return await this.files.createAccess(String(document.fileId), actor);
+    } catch (error) {
+      // A41: the moderator is told the scan has not finished rather than a generic "not ready".
+      if (error instanceof ApiException && error.code === 'FILE_NOT_READY') {
+        throw new ApiException(409, 'FILE_SCAN_PENDING', 'Tệp chưa được quét xong, chưa thể xem trước.');
+      }
+      throw error;
+    }
   }
 
   async moderate(
@@ -357,13 +419,7 @@ export class DocumentsService implements OnModuleInit {
   }
 
   private async present(document: HydratedDocument<Document> | DocumentRecord) {
-    let author: Record<string, unknown>;
-    try {
-      author = await this.users.publicProfile(String(document.authorId));
-    } catch (error) {
-      if (!(error instanceof ApiException) || error.code !== 'NOT_FOUND') throw error;
-      author = { id: String(document.authorId), displayName: 'Người dùng StudySpace' };
-    }
+    const author = await this.authors.one(String(document.authorId));
     return {
       id: String(document._id),
       title: document.title,
@@ -377,6 +433,7 @@ export class DocumentsService implements OnModuleInit {
       sizeBytes: document.sizeBytes,
       visibility: document.visibility,
       status: document.status,
+      shareRightsConfirmed: document.shareRightsConfirmed,
       author,
       viewsCount: document.viewsCount,
       downloadsCount: document.downloadsCount,

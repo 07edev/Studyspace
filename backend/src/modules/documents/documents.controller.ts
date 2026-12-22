@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, HttpCode, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, OptionalAuth } from '../../common/decorators/auth.decorators';
 import type { IdentityContext } from '../../common/identity';
-import { DocumentWriteDto, DocumentsQuery } from './dto/documents.dto';
+import { DocumentPatchDto, DocumentWriteDto, DocumentsQuery } from './dto/documents.dto';
 import { DocumentsService } from './documents.service';
 
 @ApiTags('Documents')
@@ -28,6 +28,21 @@ export class DocumentsController {
     return this.documents.create(actor.userId, dto);
   }
 
+  @Patch('documents/:documentId')
+  update(
+    @Param('documentId') documentId: string,
+    @CurrentUser() actor: IdentityContext,
+    @Body() dto: DocumentPatchDto,
+  ) {
+    return this.documents.update(actor.userId, documentId, dto);
+  }
+
+  @HttpCode(204)
+  @Delete('documents/:documentId')
+  async remove(@Param('documentId') documentId: string, @CurrentUser() actor: IdentityContext) {
+    await this.documents.remove(actor.userId, documentId);
+  }
+
   @Get('users/me/documents')
   mine(@CurrentUser() actor: IdentityContext, @Query() query: DocumentsQuery) {
     return this.documents.mine(actor.userId, query);
@@ -40,6 +55,7 @@ export class DocumentsController {
   }
 
   @OptionalAuth()
+  @HttpCode(200)
   @Post('documents/:documentId/download-access')
   download(@Param('documentId') documentId: string, @CurrentUser() actor?: IdentityContext) {
     return this.documents.downloadAccess(documentId, actor);

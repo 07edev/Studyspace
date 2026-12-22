@@ -1,9 +1,8 @@
-import React from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useState } from 'react';
+import { Image, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import {
-  ArrowUpRight,
   Bell,
   BookOpen,
   ChevronRight,
@@ -24,6 +23,7 @@ import { queryKeys, useApiQuery, withQuery } from '../../shared/query';
 import { colors, radii } from '../../shared/theme/tokens';
 import { AppText, Button, Card, ErrorState, LoadingState, Screen } from '../../shared/ui';
 import { Brand } from '../../shared/ui/Brand';
+import { NoelGreeting } from '../../shared/theme/noel';
 import { PlaceCard } from '../places/components/PlaceCard';
 import { useExplore } from '../places/ExploreContext';
 import { CATEGORY_COVER_ASSET, CATEGORY_ICON } from '../places/placeVisuals';
@@ -41,6 +41,16 @@ export function HomeScreen() {
   const { requireAuth } = useAuthGate();
   const session = useSession();
   const { location, locating, refreshCurrentLocation, patchFilters } = useExplore();
+
+  // Từ khóa nhập ở Trang chủ; "Tìm ngay" đưa sang Khám phá với từ khóa này (để trống thì chỉ mở Khám phá).
+  const [keyword, setKeyword] = useState('');
+  const searchNow = () => {
+    const q = keyword.trim();
+    if (q) {
+      patchFilters({ q });
+    }
+    navigation.navigate('Explore');
+  };
 
   const isAuth = session.status === 'authenticated';
   const homeParams = location.coords ? { lat: location.coords.lat, lng: location.coords.lng } : {};
@@ -66,7 +76,6 @@ export function HomeScreen() {
 
   const renderSection = (
     title: string,
-    subtitle: string,
     items: Place[],
     onSeeAll: () => void,
   ) => {
@@ -78,7 +87,6 @@ export function HomeScreen() {
         <View style={styles.sectionHeader}>
           <View style={styles.grow}>
             <AppText variant="heading" style={styles.sectionTitle}>{title}</AppText>
-            <AppText variant="caption" muted>{subtitle}</AppText>
           </View>
           <Pressable
             accessibilityRole="button"
@@ -164,6 +172,9 @@ export function HomeScreen() {
         </Pressable>
       </View>
 
+      {/* Lời chúc sự kiện; tự ẩn khi Noel tắt */}
+      <NoelGreeting />
+
       {/* Sleek hero banner with editorial photo */}
       <Pressable
         accessibilityRole="button"
@@ -183,12 +194,26 @@ export function HomeScreen() {
           </AppText>
           <View style={styles.searchPill}>
             <Search size={17} color={colors.muted} />
-            <AppText variant="caption" muted style={styles.grow}>
-              Quán cà phê, thư viện, coworking…
-            </AppText>
-            <View style={styles.searchGo}>
-              <ArrowUpRight size={15} color={colors.surface} />
-            </View>
+            <TextInput
+              value={keyword}
+              onChangeText={setKeyword}
+              placeholder="Quán cà phê, thư viện, coworking…"
+              placeholderTextColor={colors.muted}
+              returnKeyType="search"
+              onSubmitEditing={searchNow}
+              accessibilityLabel="Từ khóa tìm địa điểm"
+              testID="home-search-input"
+              style={styles.searchInput}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Tìm ngay"
+              testID="home-search-go"
+              style={({ pressed }) => [styles.searchGo, pressed && styles.pressed]}
+              onPress={searchNow}
+            >
+              <AppText variant="caption" style={styles.searchGoText}>Tìm ngay</AppText>
+            </Pressable>
           </View>
         </View>
       </Pressable>
@@ -245,7 +270,6 @@ export function HomeScreen() {
         <>
           {renderSection(
             'Gần bạn',
-            'Lọc các địa điểm gần vị trí hiện tại nhất',
             homeQuery.data.nearby,
             () => {
               void refreshCurrentLocation({ silent: false, activateNearMe: true });
@@ -254,7 +278,6 @@ export function HomeScreen() {
           )}
           {renderSection(
             'Đánh giá cao',
-            'Xếp hạng từ cao xuống thấp',
             homeQuery.data.topRated,
             () => {
               patchFilters({ nearMe: false, sort: 'RATING' });
@@ -263,7 +286,6 @@ export function HomeScreen() {
           )}
           {renderSection(
             'Địa điểm mới mở',
-            'Không gian học tập vừa được thêm mới nhất',
             homeQuery.data.recentlyUpdated,
             () => {
               patchFilters({ nearMe: false, sort: 'NEWEST' });
@@ -376,14 +398,16 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.96)',
     borderRadius: radii.pill,
   },
+  searchInput: { flex: 1, paddingVertical: 8, fontSize: 13, color: colors.ink },
   searchGo: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    height: 34,
+    paddingHorizontal: 14,
+    borderRadius: 17,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  searchGoText: { color: colors.surface, fontWeight: '700' },
   chips: { gap: 8, paddingVertical: 2 },
   catPill: {
     flexDirection: 'row',
