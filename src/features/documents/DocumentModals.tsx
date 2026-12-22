@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Linking, View } from 'react-native';
 import { ApiError } from '../../shared/api/client';
+import { resolveApiUrl } from '../../shared/config';
 import { useSession, useSessionManager } from '../../shared/auth/AuthProvider';
 import { queryKeys, useApiQuery, usePagedQuery, useQueryClient } from '../../shared/query';
 import { AppText, Button, Card, Checkbox, EmptyState, TextField, UploadPicker, useConfirm, useToast } from '../../shared/ui';
@@ -30,7 +31,8 @@ export function DocumentDetailModal({ documentId }: { documentId: string }) {
       const access = signedIn
         ? await manager.request<FileAccess>(path, options)
         : await manager.publicRequest<FileAccess>(path, options);
-      await Linking.openURL(access.url);
+      // Dev file storage answers a path ("/api/v1/files/local/..."); Android can only open a full URL.
+      await Linking.openURL(resolveApiUrl(access.url));
       if (kind === 'download') await queryClient.invalidateQueries({ queryKey: queryKeys.documents.detail(documentId) });
     } catch (error) {
       // U39: 415 falls back to downloading instead of failing silently.
@@ -67,8 +69,6 @@ export function DocumentDetailModal({ documentId }: { documentId: string }) {
       <AppText variant="caption" muted>{doc.viewsCount ?? 0} lượt xem · {doc.downloadsCount ?? 0} lượt tải</AppText>
       {accessible && doc.status !== 'HIDDEN' && (
         <>
-          <Button title="Xem trước" variant="secondary" loading={busy === 'preview'} onPress={() => openAccess('preview')} />
-          {!!previewNote && <AppText muted>{previewNote}</AppText>}
           <Button title="Tải xuống" loading={busy === 'download'} onPress={() => openAccess('download')} />
         </>
       )}
@@ -81,7 +81,7 @@ function ModerationResult({ doc }: { doc: DocumentItem }) {
   return (
     <Card>
       <AppText variant="label">Trạng thái kiểm duyệt</AppText>
-      <AppText style={doc.status === 'REJECTED' ? styles.notice : undefined}>
+      <AppText style={doc.status === 'REJECTED' || doc.status === 'HIDDEN' ? styles.notice : undefined}>
         {DOCUMENT_STATUS_LABEL[doc.status]}{doc.reviewedAt ? ` · ${formatDate(doc.reviewedAt)}` : ''}
       </AppText>
       {doc.status === 'PENDING' && <AppText muted>Tài liệu sẽ hiển thị công khai sau khi được quản trị viên duyệt.</AppText>}
@@ -208,7 +208,8 @@ export function MyDocumentsModal() {
   const [status, setStatus] = useState<DocumentStatus | ''>('');
   const filters = status ? { status } : {};
   const docs = usePagedQuery<DocumentItem>(tv3Keys.myDocuments(filters), '/users/me/documents', filters);
-  const visibleDocs = {
+  // Documents hidden by an admin only show under their own "Bị ẩn" chip.
+  const visibleDocs = status === 'HIDDEN' ? docs : {
     ...docs,
     items: docs.items.filter(doc => doc.status !== 'HIDDEN'),
   };
@@ -225,6 +226,7 @@ export function MyDocumentsModal() {
               { value: 'PENDING', label: 'Chờ duyệt' },
               { value: 'APPROVED', label: 'Đã duyệt' },
               { value: 'REJECTED', label: 'Bị từ chối' },
+              { value: 'HIDDEN', label: 'Bị ẩn' },
             ]}
             onChange={setStatus}
           />
@@ -233,15 +235,22 @@ export function MyDocumentsModal() {
           <Card>
             <AppText variant="heading">{doc.title}</AppText>
             <AppText variant="caption" muted>{doc.format} · {doc.category} · {formatDate(doc.createdAt)}</AppText>
-            <AppText style={doc.status === 'REJECTED' ? styles.notice : undefined}>
+            <AppText style={doc.status === 'REJECTED' || doc.status === 'HIDDEN' ? styles.notice : undefined}>
               {DOCUMENT_STATUS_LABEL[doc.status]}
             </AppText>
+            {doc.status === 'HIDDEN' && !!doc.rejectionReason && <AppText>Lý do: {doc.rejectionReason}</AppText>}
             {doc.status === 'APPROVED' && <AppText variant="caption" muted>{doc.viewsCount ?? 0} lượt xem · {doc.downloadsCount ?? 0} lượt tải</AppText>}
-            <Button title={doc.status === 'REJECTED' ? 'Xem lý do' : 'Chi tiết'} variant="secondary" onPress={() => open({ name: 'document-detail', documentId: doc.id })} />
+            <Button
+              title={doc.status === 'REJECTED' || doc.status === 'HIDDEN' ? 'Xem lý do' : 'Chi tiết'}
+              variant="secondary"
+              onPress={() => open({ name: 'document-detail', documentId: doc.id })}
+            />
           </Card>
         )}
-        emptyTitle="Bạn chưa chia sẻ tài liệu"
-        emptyDescription="Tài liệu đã gửi sẽ xuất hiện ở đây cùng trạng thái kiểm duyệt."
+        emptyTitle={status === 'HIDDEN' ? 'Không có tài liệu bị ẩn' : 'Bạn chưa chia sẻ tài liệu'}
+        emptyDescription={status === 'HIDDEN'
+          ? 'Tài liệu bị quản trị viên ẩn sẽ hiển thị ở đây kèm lý do.'
+          : 'Tài liệu đã gửi sẽ xuất hiện ở đây cùng trạng thái kiểm duyệt.'}
       />
     </View>
   );
