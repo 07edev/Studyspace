@@ -9,7 +9,9 @@ import {
   Button, Card, DataTable, EmptyState, ErrorState, LoadingState, Modal, ModalCancel, PageHeader, SelectField,
   TextArea, TextField, useSubmit, useToast, type Column,
 } from '../../ui';
-import { AuthorLabel, StatusBadge, TaxonomyFilter, compact, statusOptions, useDebounced } from './common';
+import {
+  AuthorLabel, StatusBadge, TaxonomyFilter, compact, statusOptions, useDebounced, useRefreshOnConflict,
+} from './common';
 import { contentKeys, type AdminDocument, type FileAccess } from './types';
 
 const FORMATS = ['PDF', 'DOCX', 'PPTX', 'XLSX', 'TXT'];
@@ -26,6 +28,7 @@ export function DocumentsAdminPage({ embedded, initialStatus = 'PENDING' }: { em
   const [format, setFormat] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [majorId, setMajorId] = useState('');
+  const [previewing, setPreviewing] = useState<AdminDocument>();
   const filters = compact({ q: useDebounced(q), status, format, subjectId, majorId });
   const list = usePagedQuery<AdminDocument>(queryKeys.documents.list(filters), '/admin/documents', filters);
 
@@ -47,9 +50,15 @@ export function DocumentsAdminPage({ embedded, initialStatus = 'PENDING' }: { em
       key: 'actions',
       header: '',
       render: document => (
-        <Button variant="secondary" small onClick={() => navigate(`/documents/${document.id}`)}>
-          {document.status === 'PENDING' ? 'Kiểm duyệt' : 'Chi tiết'}
-        </Button>
+        <div className="row-actions">
+          {/* A41 from ADM-18: preview without leaving the queue. */}
+          <Button variant="ghost" small onClick={() => setPreviewing(document)} aria-label={`Xem trước ${document.title}`}>
+            Xem trước
+          </Button>
+          <Button variant="secondary" small onClick={() => navigate(`/documents/${document.id}`)}>
+            {document.status === 'PENDING' ? 'Kiểm duyệt' : 'Chi tiết'}
+          </Button>
+        </div>
       ),
     },
   ];
@@ -67,6 +76,7 @@ export function DocumentsAdminPage({ embedded, initialStatus = 'PENDING' }: { em
         </div>
       </Card>
       <DataTable query={list} columns={columns} rowKey={document => document.id} page={list.page} onPageChange={list.setPage} caption="Danh sách tài liệu" emptyTitle="Không có tài liệu phù hợp" />
+      {previewing && <DocumentPreviewModal document={previewing} onClose={() => setPreviewing(undefined)} />}
     </div>
   );
 }
@@ -181,6 +191,7 @@ function DocumentDecisionModal({
   const submit = useSubmit();
   const [reason, setReason] = useState('');
   const needsReason = decision !== 'APPROVE';
+  useRefreshOnConflict(submit.error, contentKeys.document(document.id));
   const valid = !needsReason || reason.trim().length >= 10;
   const copy = {
     APPROVE: { title: 'Duyệt tài liệu', body: 'Tài liệu sẽ được công khai theo chế độ hiển thị người đăng chọn và tác giả nhận được thông báo.', done: 'Đã duyệt tài liệu.' },

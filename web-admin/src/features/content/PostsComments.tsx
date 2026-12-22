@@ -236,7 +236,8 @@ function CommentDetailModal({
           {comment.parent && (
             <section>
               <h3>Bình luận gốc</h3>
-              <p><AuthorLabel author={comment.parent.author} />: {comment.parent.content || '—'}</p>
+              <AuthorLabel author={comment.parent.author} /> <StatusBadge status={comment.parent.status} />
+              <p>{comment.parent.content || '—'}</p>
             </section>
           )}
           <section>
@@ -249,7 +250,8 @@ function CommentDetailModal({
               <ul className="plain-list">
                 {thread.map(item => (
                   <li key={item.id}>
-                    <AuthorLabel author={item.author} />: {item.content || '—'} <StatusBadge status={item.status} />
+                    <AuthorLabel author={item.author} /> <StatusBadge status={item.status} />
+                    <p>{item.content || '—'}</p>
                   </li>
                 ))}
               </ul>
