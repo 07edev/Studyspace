@@ -107,3 +107,16 @@ test('coming back to the Home tab reloads old data', async () => {
   await flush();
   expect(showsPhoto()).toBe(true);
 });
+
+test('"Tìm ngay" opens Explore with the keyword typed on Home', async () => {
+  const input = tree.root.findByType(HomeScreen).findByProps({ testID: 'home-search-input' });
+  await act(async () => input.props.onChangeText('  thư viện  '));
+  await act(async () => {
+    tree.root.findByType(HomeScreen).findAll(n => n.props.testID === 'home-search-go' && typeof n.props.onPress === 'function')[0].props.onPress();
+  });
+  await flush();
+  const exploreInput = tree.root.find(
+    n => n.props.placeholder === 'Tên quán, thư viện, tên đường…' && typeof n.props.onChangeText === 'function',
+  );
+  expect(exploreInput.props.value).toBe('thư viện');
+});

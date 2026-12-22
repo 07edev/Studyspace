@@ -1,4 +1,9 @@
-export const colors = {
+import { NOEL_PALETTE } from './noel/noelConfig';
+import { noelPalettes } from './noel/noelPalette';
+import { isNoelActive } from './noel/season';
+
+/** Bảng màu gốc của App. Không sửa khi làm giao diện sự kiện; bảng sự kiện nằm trong `theme/<sự kiện>/`. */
+export const defaultColors = {
   background: '#F7F8F3',
   surface: '#FFFFFF',
   ink: '#182E28',
@@ -11,6 +16,17 @@ export const colors = {
   errorSoft: '#FFF0EE',
   overlay: 'rgba(13, 31, 24, 0.48)',
 } as const;
+
+export type Palette = { readonly [K in keyof typeof defaultColors]: string };
+
+/**
+ * Bảng màu Noel có được dùng trong lần mở app này không. Các màn hình đọc `colors` khi nạp module,
+ * nên bảng màu chỉ đổi ở lần mở app sau; hiệu ứng và trang trí thì theo `useNoel()` (kiểm tra lại
+ * mỗi khi quay lại app).
+ */
+export const noelPaletteActive = isNoelActive();
+
+export const colors: Palette = noelPaletteActive ? noelPalettes[NOEL_PALETTE] : defaultColors;
 export const spacing = {
   xs: 4,
   sm: 8,

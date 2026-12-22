@@ -13,6 +13,7 @@ import type { SessionManager } from '../shared/auth/sessionManager';
 import { QueryProvider } from '../shared/query';
 import { openRealtimeSocket, RealtimeSync } from '../shared/realtime/RealtimeSync';
 import type { RealtimeSocket } from '../shared/realtime/realtimeClient';
+import { SeasonProvider, Snowfall } from '../shared/theme/noel';
 import { colors } from '../shared/theme/tokens';
 import { ConfirmProvider, LoadingState, Screen, ToastProvider } from '../shared/ui';
 
@@ -40,23 +41,27 @@ export default function StudySpaceApp({
 }) {
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="dark-content" />
-      <ToastProvider>
-        <AuthProvider manager={session}>
-          <QueryProvider>
-            {createSocket && <RealtimeSync createSocket={createSocket} />}
-            <ExploreProvider>
-              <ConfirmProvider>
-                <ModalCoordinator>
-                  <AuthGateProvider>
-                    <Shell />
-                  </AuthGateProvider>
-                </ModalCoordinator>
-              </ConfirmProvider>
-            </ExploreProvider>
-          </QueryProvider>
-        </AuthProvider>
-      </ToastProvider>
+      <SeasonProvider>
+        <StatusBar barStyle="dark-content" />
+        <ToastProvider>
+          <AuthProvider manager={session}>
+            <QueryProvider>
+              {createSocket && <RealtimeSync createSocket={createSocket} />}
+              <ExploreProvider>
+                <ConfirmProvider>
+                  <ModalCoordinator>
+                    <AuthGateProvider>
+                      <Shell />
+                    </AuthGateProvider>
+                  </ModalCoordinator>
+                </ConfirmProvider>
+              </ExploreProvider>
+            </QueryProvider>
+          </AuthProvider>
+        </ToastProvider>
+        {/* Lớp tuyết trên cùng, không nhận chạm; không vẽ gì khi Noel tắt. */}
+        <Snowfall />
+      </SeasonProvider>
     </SafeAreaProvider>
   );
 }

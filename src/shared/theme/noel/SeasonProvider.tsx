@@ -1,0 +1,25 @@
+import React, { createContext, useContext, useEffect, useState, type PropsWithChildren } from 'react';
+import { AppState } from 'react-native';
+import { isNoelActive } from './season';
+
+const NoelContext = createContext(false);
+
+/** Noel có đang bật không (hiệu ứng, trang trí). Ngoài `SeasonProvider` luôn là false. */
+export const useNoel = () => useContext(NoelContext);
+
+/**
+ * Kiểm tra thời gian lúc mở app và mỗi lần app quay lại từ nền. `now` chỉ để test.
+ */
+export function SeasonProvider({
+  children,
+  now = () => new Date(),
+}: PropsWithChildren<{ now?: () => Date }>) {
+  const [active, setActive] = useState(() => isNoelActive(now()));
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') setActive(isNoelActive(now()));
+    });
+    return () => sub.remove();
+  }, [now]);
+  return <NoelContext.Provider value={active}>{children}</NoelContext.Provider>;
+}

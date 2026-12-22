@@ -401,11 +401,7 @@ export function ModalHost({
           <View
             accessibilityElementsHidden={covered}
             importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
-            style={[
-              styles.body,
-              size === 'F' && !scrollable && styles.bodyFlex,
-              covered && styles.hidden,
-            ]}
+            style={[styles.body, size === 'F' && !scrollable && styles.bodyFlex]}
           >
             <View style={styles.header}>
               <AppText variant="heading" style={styles.grow}>
@@ -444,29 +440,40 @@ export function ModalHost({
               </View>
             )}
           </View>
-          {request && (
-            <ConfirmDialog
-              {...request}
-              onConfirm={() => answer(true)}
-              onCancel={() => answer(false)}
-            />
-          )}
-          {!request && state.pending && (
-            <View style={styles.confirm}>
-              <AppText variant="heading">Rời khỏi form?</AppText>
-              <AppText muted>
-                Những thay đổi chưa lưu sẽ bị bỏ. Bạn có muốn tiếp tục chỉnh
-                sửa?
-              </AppText>
-              <Button title="Tiếp tục chỉnh sửa" onPress={stay} />
-              <Button
-                title="Bỏ thay đổi"
-                variant="secondary"
-                onPress={discard}
-              />
-            </View>
-          )}
         </SafeAreaView>
+        {/* Câu hỏi xác nhận nổi giữa màn hình trên form (vẫn trong Modal này, không mở Modal native thứ hai). */}
+        {covered && (
+          <View style={[StyleSheet.absoluteFill, styles.overlay, styles.center]}>
+            <Pressable
+              accessible={false}
+              style={StyleSheet.absoluteFill}
+              onPress={request ? () => answer(false) : stay}
+            />
+            <View style={[styles.panel, styles.compact]} testID="modal-confirm">
+              {request ? (
+                <ConfirmDialog
+                  {...request}
+                  onConfirm={() => answer(true)}
+                  onCancel={() => answer(false)}
+                />
+              ) : (
+                <View accessibilityViewIsModal style={styles.confirm}>
+                  <AppText variant="heading">Rời khỏi form?</AppText>
+                  <AppText muted>
+                    Những thay đổi chưa lưu sẽ bị bỏ. Bạn có muốn tiếp tục chỉnh
+                    sửa?
+                  </AppText>
+                  <Button title="Tiếp tục chỉnh sửa" onPress={stay} />
+                  <Button
+                    title="Bỏ thay đổi"
+                    variant="secondary"
+                    onPress={discard}
+                  />
+                </View>
+              )}
+            </View>
+          </View>
+        )}
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -492,7 +499,6 @@ const styles = StyleSheet.create({
   body: { flexShrink: 1 },
   bodyFlex: { flex: 1 },
   flexBody: { flex: 1 },
-  hidden: { display: 'none' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

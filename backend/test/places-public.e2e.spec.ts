@@ -90,6 +90,27 @@ describe('Place Attributes & Public Places APIs (P05 + P02)', () => {
     const home = await http().get('/api/v1/home?lat=10.772&lng=106.659').expect(200);
     expect(home.body.data.nearby.length).toBeGreaterThanOrEqual(1);
 
+    // "Gần bạn" chỉ lấy trong 5 km: một quán cách ~11 km không được vào, kể cả khi danh sách còn chỗ.
+    const far = await placesModel.create({
+      name: 'Quán Xa Trung Tâm',
+      nameNormalized: 'quan xa trung tam',
+      category: PlaceCategory.CAFE,
+      address: { line1: 'Củ Chi', provinceCode: '79', countryCode: 'VN' },
+      location: { type: 'Point', coordinates: [106.659, 10.872] },
+      origin: PlaceOrigin.MANUAL,
+      status: PlaceStatus.PUBLISHED,
+    });
+    const nearHome = await http().get('/api/v1/home?lat=10.772&lng=106.659').expect(200);
+    const nearIds = nearHome.body.data.nearby.map((p: { id: string }) => p.id);
+    expect(nearIds).toContain(pubPlaceId);
+    expect(nearIds).not.toContain(String(far._id));
+    expect(
+      nearHome.body.data.nearby.every((p: { distanceMeters: number }) => p.distanceMeters <= 5_000),
+    ).toBe(true);
+    const wider = await http().get('/api/v1/home?lat=10.772&lng=106.659&radiusMeters=12000').expect(200);
+    expect(wider.body.data.nearby.map((p: { id: string }) => p.id)).toContain(String(far._id));
+    await placesModel.deleteOne({ _id: far._id });
+
     const detail = await http().get(`/api/v1/places/${pubPlaceId}`).expect(200);
     expect(detail.body.data.location).toEqual({ lat: 10.772, lng: 106.659 });
     expect(detail.body.data).not.toHaveProperty('sources');
