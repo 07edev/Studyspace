@@ -4,6 +4,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { AdminUserView, UserAdminDetail } from '@contracts/admin';
 import { useAdmin } from '../../auth/AuthProvider';
 import { PermissionGate } from '../../auth/guards';
+import { can } from '../../auth/permissions';
+import { useModals } from '../../app/modalStack';
 import { api, ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { queryKeys, useApiQuery, usePagedQuery } from '../../lib/query';
@@ -12,7 +14,9 @@ import {
   TextArea, TextField, useSubmit, useToast, type Column,
 } from '../../ui';
 import { UserStatusDialog } from '../users/UserStatusDialog';
-import { AuthorLabel, StatusBadge, compact, openFileAccess, statusOptions, useDebounced } from './common';
+import {
+  AuthorLabel, StatusBadge, compact, openFileAccess, statusOptions, useDebounced, useRefreshOnConflict,
+} from './common';
 import {
   contentKeys,
   type AdminReport,
@@ -38,6 +42,31 @@ const RESOLUTION_LABEL: Record<ReportResolution, string> = {
 };
 const isOpen = (report: AdminReport) => report.status === 'OPEN' || report.status === 'ASSIGNED';
 
+const OBJECT_ID = /^[a-fA-F0-9]{24}$/;
+
+// Report dates are filtered by whole days in Vietnam time (UTC+7), inclusive at both ends.
+const dayStart = (day: string) => (day ? `${day}T00:00:00.000+07:00` : '');
+const dayEnd = (day: string) => (day ? `${day}T23:59:59.999+07:00` : '');
+
+/**
+ * Names for assignee ids. The eligible list needs REPORTS.ASSIGN; without it the id is shown
+ * shortened, which is still enough to tell "me" from someone else.
+ */
+function useAssigneeName() {
+  const admin = useAdmin();
+  const allowed = can(admin, { module: 'REPORTS', action: 'ASSIGN' });
+  const assignees = useApiQuery<{ items: EligibleAssignee[] }>(
+    contentKeys.assignees,
+    '/admin/reports/eligible-assignees',
+    { query: { limit: 100 }, enabled: allowed },
+  );
+  return (id?: string) => {
+    if (!id) return undefined;
+    if (id === admin.id) return 'Tôi';
+    return assignees.data?.items.find(item => item.id === id)?.displayName ?? `#${id.slice(-8)}`;
+  };
+}
+
 // ---------------------------------------------------------------- ADM-22 Danh sách báo cáo
 
 // `embedded`: shown inside the dashboard queue modal (TV1 ModalHost), which already has the title.
@@ -52,14 +81,17 @@ export function ReportsAdminPage({ embedded, initialStatus = 'OPEN' }: { embedde
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [assigning, setAssigning] = useState<AdminReport>();
+  const assigneeName = useAssigneeName();
+  const badRange = from !== '' && to !== '' && from > to;
+  const badTargetId = targetId !== '' && !OBJECT_ID.test(targetId);
   const filters = compact({
     q: useDebounced(q),
     status,
     targetType,
-    targetId,
+    targetId: badTargetId ? '' : targetId,
     assignedTo: assignedTo === 'me' ? admin.id : assignedTo,
-    from,
-    to,
+    from: badRange ? '' : dayStart(from),
+    to: badRange ? '' : dayEnd(to),
   });
   const list = usePagedQuery<AdminReport>(queryKeys.reports.list(filters), '/admin/reports', filters);
 
@@ -80,9 +112,7 @@ export function ReportsAdminPage({ embedded, initialStatus = 'OPEN' }: { embedde
     {
       key: 'assignee',
       header: 'Người xử lý',
-      render: report => report.assignedTo
-        ? (report.assignedTo === admin.id ? 'Tôi' : report.assignedTo.slice(-8))
-        : <span className="muted">Chưa phân công</span>,
+      render: report => assigneeName(report.assignedTo) ?? <span className="muted">Chưa phân công</span>,
     },
     { key: 'created', header: 'Ngày gửi', render: report => formatDateTime(report.createdAt) },
     {
@@ -107,7 +137,13 @@ export function ReportsAdminPage({ embedded, initialStatus = 'OPEN' }: { embedde
           <TextField label="Tìm kiếm" value={q} onChange={event => setQ(event.target.value)} placeholder="Mã báo cáo/đối tượng hoặc mô tả" maxLength={100} />
           <SelectField label="Trạng thái" value={status} onChange={event => setStatus(event.target.value)} options={statusOptions(['OPEN', 'ASSIGNED', 'RESOLVED', 'REJECTED'])} placeholder="Tất cả" />
           <SelectField label="Đối tượng" value={targetType} onChange={event => setTargetType(event.target.value)} options={Object.entries(TARGET_LABEL).map(([value, label]) => ({ value, label }))} placeholder="Tất cả" />
-          <TextField label="Mã đối tượng" value={targetId} onChange={event => setTargetId(event.target.value.trim())} maxLength={24} />
+          <TextField
+            label="Mã đối tượng"
+            value={targetId}
+            onChange={event => setTargetId(event.target.value.trim())}
+            maxLength={24}
+            error={badTargetId ? 'Mã gồm 24 ký tự 0-9, a-f.' : undefined}
+          />
           <SelectField
             label="Người xử lý"
             value={assignedTo}
@@ -116,7 +152,13 @@ export function ReportsAdminPage({ embedded, initialStatus = 'OPEN' }: { embedde
             placeholder="Tất cả"
           />
           <TextField label="Từ ngày" type="date" value={from} onChange={event => setFrom(event.target.value)} />
-          <TextField label="Đến ngày" type="date" value={to} onChange={event => setTo(event.target.value)} />
+          <TextField
+            label="Đến ngày"
+            type="date"
+            value={to}
+            onChange={event => setTo(event.target.value)}
+            error={badRange ? 'Ngày kết thúc phải sau ngày bắt đầu.' : undefined}
+          />
         </div>
       </Card>
       <DataTable query={list} columns={columns} rowKey={report => report.id} page={list.page} onPageChange={list.setPage} caption="Danh sách báo cáo" emptyTitle="Không có báo cáo phù hợp" />
@@ -134,6 +176,7 @@ function AssignReportModal({ report, onClose, onDone }: { report: AdminReport; o
   const assignees = useApiQuery<{ items: EligibleAssignee[] }>(contentKeys.assignees, '/admin/reports/eligible-assignees', { query: { limit: 100 } });
   const [adminId, setAdminId] = useState(report.assignedTo ?? admin.id);
   const [note, setNote] = useState('');
+  useRefreshOnConflict(submit.error, contentKeys.report(report.id));
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -182,6 +225,8 @@ export function ReportDetailPage() {
   const { reportId = '' } = useParams();
   const query = useApiQuery<AdminReportDetail>(contentKeys.report(reportId), `/admin/reports/${reportId}`);
   const evidence = useSubmit();
+  const assigneeName = useAssigneeName();
+  const modals = useModals();
   const [dialog, setDialog] = useState<'assign' | 'resolve' | 'reject' | 'user'>();
 
   if (query.isPending) return <LoadingState />;
@@ -225,7 +270,7 @@ export function ReportDetailPage() {
         <dl className="facts">
           <dt>Trạng thái</dt><dd><StatusBadge status={report.status} /> <span className="muted">phiên bản {report.version}</span></dd>
           <dt>Người báo cáo</dt><dd><AuthorLabel author={report.reporter} /></dd>
-          <dt>Người xử lý</dt><dd>{report.assignedTo ?? 'Chưa phân công'}{report.assignmentNote ? ` — ${report.assignmentNote}` : ''}</dd>
+          <dt>Người xử lý</dt><dd>{assigneeName(report.assignedTo) ?? 'Chưa phân công'}{report.assignmentNote ? ` — ${report.assignmentNote}` : ''}</dd>
           <dt>Mô tả</dt><dd>{report.description || '—'}</dd>
           {report.resolution && <><dt>Hình thức xử lý</dt><dd>{RESOLUTION_LABEL[report.resolution]}</dd></>}
           {report.decisionReason && <><dt>Kết luận</dt><dd>{report.decisionReason}</dd></>}
@@ -244,10 +289,35 @@ export function ReportDetailPage() {
         ) : (
           <p className="muted">Không thể tải thông tin đối tượng (đã bị xóa hoặc module sở hữu chưa kết nối). Mã: {report.targetId}</p>
         )}
+        {/* Open the reported item in its own screen (owner's page or modal). */}
+        <div className="toolbar">
+          {report.targetType === 'DOCUMENT' && (
+            <PermissionGate access={{ module: 'DOCUMENTS', action: 'READ' }}>
+              <Link className="btn btn-ghost btn-sm" to={`/documents/${report.targetId}`}>Mở tài liệu</Link>
+            </PermissionGate>
+          )}
+          {report.targetType === 'PLACE' && (
+            <PermissionGate access={{ module: 'PLACES', action: 'READ' }}>
+              <Button small variant="ghost" onClick={() => modals.open('place', report.targetId)}>Mở địa điểm</Button>
+            </PermissionGate>
+          )}
+          {report.targetType === 'USER' && (
+            <PermissionGate access={{ module: 'USERS', action: 'READ' }}>
+              <Button small variant="ghost" onClick={() => modals.open('user', report.targetId)}>Mở hồ sơ người dùng</Button>
+            </PermissionGate>
+          )}
+        </div>
+        {report.targetOwnerId && report.targetType !== 'USER' && (
+          <PermissionGate access={{ module: 'USERS', action: 'READ' }}>
+            <div className="toolbar">
+              <Button small variant="ghost" onClick={() => modals.open('user', report.targetOwnerId!)}>Hồ sơ người dùng liên quan</Button>
+            </div>
+          </PermissionGate>
+        )}
         {report.targetOwnerId && (
+          // A48: TV1's own dialog and API; shown only with USERS.UPDATE.
           <PermissionGate access={{ module: 'USERS', action: 'UPDATE' }}>
             <div className="toolbar">
-              <Link className="btn btn-ghost btn-sm" to={`/users/${report.targetOwnerId}`}>Hồ sơ người dùng liên quan</Link>
               <Button small variant="secondary" onClick={() => setDialog('user')}>Khóa / mở khóa tài khoản liên quan</Button>
             </div>
           </PermissionGate>
@@ -287,6 +357,8 @@ function ReportDecisionModal({
   const [resolution, setResolution] = useState<ReportResolution | ''>('');
   const [reason, setReason] = useState('');
   const valid = reason.trim().length >= 10 && (action === 'REJECT' || resolution !== '');
+  // A 409 (someone decided first, or the version moved) reloads the report under the dialog.
+  useRefreshOnConflict(submit.error, contentKeys.report(report.id));
 
   const save = async (event: FormEvent) => {
     event.preventDefault();

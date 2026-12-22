@@ -95,6 +95,18 @@ export function TaxonomyFilter({
   );
 }
 
+/**
+ * After a 409 (someone else changed the item, or it is no longer in the expected state) the screen
+ * reloads the item so the admin decides on fresh data instead of retrying a stale version.
+ */
+export function useRefreshOnConflict(error: { status?: number } | null | undefined, queryKey: readonly unknown[]) {
+  const queryClient = useQueryClient();
+  const key = JSON.stringify(queryKey);
+  useEffect(() => {
+    if (error?.status === 409) void queryClient.invalidateQueries({ queryKey: JSON.parse(key) as unknown[] });
+  }, [error, key, queryClient]);
+}
+
 /** Opens a short-lived signed URL (FileAccess) in a new tab; never stores it. */
 export async function openFileAccess(path: string, method: 'GET' | 'POST' = 'GET') {
   const access = await api.request<{ url: string }>(path, { method });
@@ -122,6 +134,7 @@ export function ContentModerationDialog({
   const submit = useSubmit();
   const [reason, setReason] = useState('');
   const valid = reason.trim().length >= 10;
+  useRefreshOnConflict(submit.error, [kind]);
   const noun = kind === 'posts' ? 'bài viết' : 'bình luận';
   const title = action === 'HIDE' ? `Ẩn ${noun}` : `Khôi phục ${noun}`;
 

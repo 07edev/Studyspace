@@ -69,55 +69,6 @@ describe('ADM-16 posts', () => {
     expect(sent).toEqual({ action: 'HIDE', reason: 'Quảng cáo trái phép', expectedVersion: 3 });
   });
 
-  describe('ADM-17 comments', () => {
-    it('shows comment thread context and hides with the current version (A38/A39)', async () => {
-      const api = mockApi({
-        ...signedIn(moderator),
-        'GET /admin/comments': url => {
-          if (url.searchParams.get('postId') === 'p1') {
-            return ok(page([comment({ parentId: 'c1', id: 'c2', content: 'Phản hồi' })]));
-          }
-          return ok(page([comment()]));
-        },
-        'GET /admin/comments/c1': () => ok({
-          ...comment(),
-          post: { id: 'p1', title: 'Mẹo ôn thi', status: 'PUBLISHED' },
-        }),
-        'PATCH /admin/comments/c1/moderation': () => ok(comment({ status: 'HIDDEN', version: 3 })),
-      });
-      renderApp('/comments');
-      await screen.findByText('Nội dung bình luận');
-      await userEvent.click(screen.getByRole('button', { name: 'Xem' }));
-      const dialog = await screen.findByRole('dialog');
-      expect(await within(dialog).findByText('Mẹo ôn thi')).toBeInTheDocument();
-      expect(within(dialog).getByText('Phản hồi')).toBeInTheDocument();
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Ẩn bình luận' }));
-      const confirm = await screen.findByRole('dialog');
-      await userEvent.type(within(confirm).getByLabelText('Lý do (lưu vào nhật ký)'), 'Vi phạm quy tắc cộng đồng');
-      await userEvent.click(within(confirm).getByRole('button', { name: 'Ẩn bình luận' }));
-      await waitFor(() => expect(api.count('PATCH /admin/comments/c1/moderation')).toBe(1));
-      expect(body(api.calls.find(c => c.key === 'PATCH /admin/comments/c1/moderation')!.init))
-        .toEqual({ action: 'HIDE', reason: 'Vi phạm quy tắc cộng đồng', expectedVersion: 2 });
-    });
-
-    it('restores a hidden comment (A40)', async () => {
-      const api = mockApi({
-        ...signedIn(moderator),
-        'GET /admin/comments': () => ok(page([comment({ status: 'HIDDEN' })])),
-        'PATCH /admin/comments/c1/moderation': () => ok(comment({ status: 'PUBLISHED', version: 3 })),
-      });
-      renderApp('/comments');
-      await screen.findByText('Nội dung bình luận');
-      await userEvent.click(screen.getByRole('button', { name: 'Khôi phục' }));
-      const dialog = await screen.findByRole('dialog');
-      await userEvent.type(within(dialog).getByLabelText('Lý do (lưu vào nhật ký)'), 'Đã xác minh nội dung hợp lệ');
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Khôi phục bình luận' }));
-      await waitFor(() => expect(api.count('PATCH /admin/comments/c1/moderation')).toBe(1));
-      expect(body(api.calls.find(c => c.key === 'PATCH /admin/comments/c1/moderation')!.init))
-        .toEqual({ action: 'RESTORE', reason: 'Đã xác minh nội dung hợp lệ', expectedVersion: 2 });
-    });
-  });
-
   it('shows the post with attachments (A35) and hides moderation buttons from readers', async () => {
     mockApi({
       ...signedIn(readOnly),
@@ -131,6 +82,55 @@ describe('ADM-16 posts', () => {
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByRole('button', { name: 'Ảnh 1' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Ẩn bài viết' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ADM-17 comments', () => {
+  it('shows comment thread context and hides with the current version (A38/A39)', async () => {
+    const api = mockApi({
+      ...signedIn(moderator),
+      'GET /admin/comments': url => {
+        if (url.searchParams.get('postId') === 'p1') {
+          return ok(page([comment({ parentId: 'c1', id: 'c2', content: 'Phản hồi' })]));
+        }
+        return ok(page([comment()]));
+      },
+      'GET /admin/comments/c1': () => ok({
+        ...comment(),
+        post: { id: 'p1', title: 'Mẹo ôn thi', status: 'PUBLISHED' },
+      }),
+      'PATCH /admin/comments/c1/moderation': () => ok(comment({ status: 'HIDDEN', version: 3 })),
+    });
+    renderApp('/comments');
+    await screen.findByText('Nội dung bình luận');
+    await userEvent.click(screen.getByRole('button', { name: 'Xem' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Mẹo ôn thi')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Phản hồi')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ẩn bình luận' }));
+    const confirm = await screen.findByRole('dialog');
+    await userEvent.type(within(confirm).getByLabelText('Lý do (lưu vào nhật ký)'), 'Vi phạm quy tắc cộng đồng');
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Ẩn bình luận' }));
+    await waitFor(() => expect(api.count('PATCH /admin/comments/c1/moderation')).toBe(1));
+    expect(body(api.calls.find(c => c.key === 'PATCH /admin/comments/c1/moderation')!.init))
+      .toEqual({ action: 'HIDE', reason: 'Vi phạm quy tắc cộng đồng', expectedVersion: 2 });
+  });
+
+  it('restores a hidden comment (A40)', async () => {
+    const api = mockApi({
+      ...signedIn(moderator),
+      'GET /admin/comments': () => ok(page([comment({ status: 'HIDDEN' })])),
+      'PATCH /admin/comments/c1/moderation': () => ok(comment({ status: 'PUBLISHED', version: 3 })),
+    });
+    renderApp('/comments');
+    await screen.findByText('Nội dung bình luận');
+    await userEvent.click(screen.getByRole('button', { name: 'Khôi phục' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Lý do (lưu vào nhật ký)'), 'Đã xác minh nội dung hợp lệ');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Khôi phục bình luận' }));
+    await waitFor(() => expect(api.count('PATCH /admin/comments/c1/moderation')).toBe(1));
+    expect(body(api.calls.find(c => c.key === 'PATCH /admin/comments/c1/moderation')!.init))
+      .toEqual({ action: 'RESTORE', reason: 'Đã xác minh nội dung hợp lệ', expectedVersion: 2 });
   });
 });
 
@@ -172,6 +172,48 @@ describe('ADM-18/19 documents', () => {
   });
 });
 
+describe('TV3 admin additions', () => {
+  it('previews a document straight from the ADM-18 list (A41)', async () => {
+    mockApi({
+      ...signedIn(moderator),
+      'GET /admin/documents': () => ok(page([documentRow()])),
+      'GET /taxonomies/subjects': () => fail(404, 'NOT_FOUND', 'Chưa có'),
+      'GET /taxonomies/majors': () => fail(404, 'NOT_FOUND', 'Chưa có'),
+      'GET /admin/documents/d1/preview-access': () => fail(409, 'FILE_SCAN_PENDING', 'Tệp chưa được quét xong.'),
+    });
+    renderApp('/documents');
+    await userEvent.click(await screen.findByRole('button', { name: 'Xem trước Đề cương Giải tích' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Tệp chưa sẵn sàng')).toBeInTheDocument();
+  });
+
+  it('reloads the report after a version conflict and names the assignee', async () => {
+    let version = 1;
+    const api = mockApi({
+      ...signedIn(moderator),
+      'GET /admin/reports/eligible-assignees': () => ok(page([{ id: 'u9', displayName: 'Minh', status: 'ACTIVE' }])),
+      'GET /admin/reports/r1': () => ok({
+        ...report({ version, status: version > 1 ? 'ASSIGNED' : 'OPEN', assignedTo: version > 1 ? 'u9' : undefined }),
+        target: { available: false },
+        availableResolutions: ['NO_ACTION'],
+      }),
+      'POST /admin/reports/r1/decision': () => {
+        version = 2;
+        return fail(409, 'VERSION_CONFLICT', 'Báo cáo vừa được người khác cập nhật.');
+      },
+    });
+    renderApp('/reports/r1');
+    await screen.findByText(/Không thể tải thông tin đối tượng/);
+    await userEvent.click(screen.getByRole('button', { name: 'Bác bỏ' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Lý do quyết định'), 'Không có bằng chứng vi phạm.');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận' }));
+    expect(await within(dialog).findByText('Báo cáo vừa được người khác cập nhật.')).toBeInTheDocument();
+    await waitFor(() => expect(api.count('GET /admin/reports/r1')).toBeGreaterThan(1));
+    expect(await screen.findByText('Minh')).toBeInTheDocument();
+  });
+});
+
 describe('ADM-22/23 reports', () => {
   it('assigns a report to an eligible admin with a note (A45)', async () => {
     const urls: URL[] = [];
@@ -183,12 +225,18 @@ describe('ADM-22/23 reports', () => {
     });
     renderApp('/reports');
     await screen.findByText('Spam');
+    // An incomplete id is not sent (the server would answer 400); a full ObjectId is.
     await userEvent.type(screen.getByLabelText('Mã đối tượng'), 'p1');
-    await waitFor(() => expect(urls.at(-1)!.searchParams.get('targetId')).toBe('p1'));
+    expect(await screen.findByText('Mã gồm 24 ký tự 0-9, a-f.')).toBeInTheDocument();
+    expect(urls.at(-1)!.searchParams.has('targetId')).toBe(false);
+    await userEvent.clear(screen.getByLabelText('Mã đối tượng'));
+    await userEvent.type(screen.getByLabelText('Mã đối tượng'), 'bbbbbbbbbbbbbbbbbbbbbbb1');
+    await waitFor(() => expect(urls.at(-1)!.searchParams.get('targetId')).toBe('bbbbbbbbbbbbbbbbbbbbbbb1'));
     await userEvent.type(screen.getByLabelText('Từ ngày'), '2026-11-01');
-    await waitFor(() => expect(urls.at(-1)!.searchParams.get('from')).toBe('2026-11-01'));
+    // Whole days in Vietnam time, inclusive.
+    await waitFor(() => expect(urls.at(-1)!.searchParams.get('from')).toBe('2026-11-01T00:00:00.000+07:00'));
     await userEvent.type(screen.getByLabelText('Đến ngày'), '2026-11-30');
-    await waitFor(() => expect(urls.at(-1)!.searchParams.get('to')).toBe('2026-11-30'));
+    await waitFor(() => expect(urls.at(-1)!.searchParams.get('to')).toBe('2026-11-30T23:59:59.999+07:00'));
     await userEvent.click(screen.getByRole('button', { name: 'Phân công' }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.selectOptions(await within(dialog).findByLabelText('Người xử lý'), 'u9');
@@ -264,6 +312,7 @@ describe('ADM-22/23 reports', () => {
       action: 'REJECT',
       reason: 'Không có bằng chứng vi phạm.',
       expectedVersion: 1,
+    });
   });
 
   it('reuses the user status dialog for a related account (A48)', async () => {
