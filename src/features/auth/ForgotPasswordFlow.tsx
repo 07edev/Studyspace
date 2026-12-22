@@ -14,7 +14,7 @@ import {
   EMAIL_PATTERN,
   useCountdown,
   useDirtyGuard,
-  useSubmit,
+  useAuthSubmit,
 } from './formHooks';
 import { PASSWORD_HINT, passwordIssue } from './RegisterForm';
 
@@ -29,7 +29,8 @@ export function ForgotPasswordFlow({
 }) {
   const session = useSessionManager();
   const api = useMemo(() => authApi(session), [session]);
-  const { open, setDirty } = useModal();
+  const { open, setDirty, state } = useModal();
+  const busy = state.busy;
   const toast = useToast();
   const [step, setStep] = useState<Step>('email');
   const [email, setEmail] = useState(initialEmail);
@@ -38,19 +39,33 @@ export function ForgotPasswordFlow({
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [local, setLocal] = useState<Record<string, string>>({});
-  const submit = useSubmit();
+  const submit = useAuthSubmit();
+  const resend = useAuthSubmit();
   const cooldown = useCountdown(0);
   useDirtyGuard(
-    email !== '' || otp !== '' || password !== '' || confirm !== '',
+    email !== initialEmail ||
+      step !== 'email' ||
+      otp !== '' ||
+      password !== '' ||
+      confirm !== '',
   );
 
   const sendCode = async () => {
+    if (busy) return;
     if (!EMAIL_PATTERN.test(email.trim())) {
       setLocal({ email: 'Email không hợp lệ.' });
       return;
     }
     setLocal({});
-    const sent = await submit.run(() => api.forgotPassword(email.trim()));
+    const sent = await submit.run(
+      () => api.forgotPassword(email.trim()),
+      error => {
+        if (error.code === 'OTP_COOLDOWN' && error.retryAfterSeconds) {
+          cooldown.start(error.retryAfterSeconds);
+          setStep('otp');
+        }
+      },
+    );
     if (sent) {
       cooldown.start(RESEND_SECONDS);
       setStep('otp');
@@ -58,6 +73,7 @@ export function ForgotPasswordFlow({
   };
 
   const verifyCode = async () => {
+    if (busy) return;
     if (!/^[0-9]{6}$/.test(otp)) {
       setLocal({ otp: 'Mã gồm 6 chữ số.' });
       return;
@@ -73,6 +89,7 @@ export function ForgotPasswordFlow({
   };
 
   const reset = async () => {
+    if (busy) return;
     const errors: Record<string, string> = {};
     const issue = passwordIssue(password);
     if (issue) {
@@ -113,12 +130,19 @@ export function ForgotPasswordFlow({
           <TextField
             label="Email"
             value={email}
-            onChangeText={setEmail}
+            editable={!busy}
+            onChangeText={value => {
+              setEmail(value);
+              setLocal({});
+              submit.clear();
+            }}
             keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
             autoComplete="email"
             textContentType="emailAddress"
+            maxLength={254}
+            returnKeyType="done"
             onSubmitEditing={sendCode}
             error={local.email ?? submit.fields.email}
           />
@@ -133,9 +157,12 @@ export function ForgotPasswordFlow({
           <TextField
             label="Mã xác minh"
             value={otp}
-            onChangeText={value =>
-              setOtp(value.replace(/[^0-9]/g, '').slice(0, 6))
-            }
+            editable={!busy}
+            onChangeText={value => {
+              setOtp(value.replace(/[^0-9]/g, '').slice(0, 6));
+              setLocal({});
+              submit.clear();
+            }}
             keyboardType="number-pad"
             autoComplete="one-time-code"
             textContentType="oneTimeCode"
@@ -151,7 +178,13 @@ export function ForgotPasswordFlow({
           <TextField
             label="Mật khẩu mới"
             value={password}
-            onChangeText={setPassword}
+            editable={!busy}
+            maxLength={72}
+            onChangeText={value => {
+              setPassword(value);
+              setLocal({});
+              submit.clear();
+            }}
             secureTextEntry
             autoCapitalize="none"
             autoComplete="new-password"
@@ -162,7 +195,13 @@ export function ForgotPasswordFlow({
           <TextField
             label="Nhập lại mật khẩu mới"
             value={confirm}
-            onChangeText={setConfirm}
+            editable={!busy}
+            maxLength={72}
+            onChangeText={value => {
+              setConfirm(value);
+              setLocal({});
+              submit.clear();
+            }}
             secureTextEntry
             autoCapitalize="none"
             autoComplete="new-password"
@@ -182,9 +221,13 @@ export function ForgotPasswordFlow({
         <Button
           variant="secondary"
           title="Yêu cầu mã mới"
+          disabled={busy}
           onPress={() => {
             submit.clear();
             setOtp('');
+            setResetToken('');
+            setPassword('');
+            setConfirm('');
             setStep('email');
           }}
         />
@@ -198,36 +241,46 @@ export function ForgotPasswordFlow({
             : 'Đặt lại mật khẩu'
         }
         loading={submit.pending}
+        disabled={busy}
         onPress={
           step === 'email' ? sendCode : step === 'otp' ? verifyCode : reset
         }
       />
       {step === 'otp' && (
-        <Button
-          variant="ghost"
-          title={
-            cooldown.left > 0
-              ? `Gửi lại mã sau ${cooldown.left}s`
-              : 'Gửi lại mã'
-          }
-          disabled={cooldown.left > 0}
-          onPress={async () => {
-            const again = await submit.run(
-              () => api.forgotPassword(email.trim()),
-              error =>
-                error.retryAfterSeconds &&
-                cooldown.start(error.retryAfterSeconds),
-            );
-            if (again) {
-              cooldown.start(RESEND_SECONDS);
-              toast('Nếu email hợp lệ, mã mới đã được gửi.');
+        <>
+          <FormError>{resend.message}</FormError>
+          <Button
+            variant="ghost"
+            title={
+              cooldown.left > 0
+                ? `Gửi lại mã sau ${cooldown.left}s`
+                : 'Gửi lại mã'
             }
-          }}
-        />
+            disabled={busy || cooldown.left > 0}
+            loading={resend.pending}
+            onPress={async () => {
+              if (busy || cooldown.left > 0) return;
+              const again = await resend.run(
+                () => api.forgotPassword(email.trim()),
+                error =>
+                  error.retryAfterSeconds &&
+                  cooldown.start(error.retryAfterSeconds),
+              );
+              if (again) {
+                setOtp('');
+                setLocal({});
+                submit.clear();
+                cooldown.start(RESEND_SECONDS);
+                toast('Nếu email hợp lệ, mã mới đã được gửi.');
+              }
+            }}
+          />
+        </>
       )}
       <Button
         variant="ghost"
         title="Quay lại đăng nhập"
+        disabled={busy}
         onPress={() => {
           setDirty(false);
           open({ name: 'auth', mode: 'login', email: email.trim() });

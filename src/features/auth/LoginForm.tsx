@@ -1,17 +1,11 @@
-import React, { useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useMemo, useRef, useState } from 'react';
+import { StyleSheet, TextInput, View } from 'react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useSessionManager } from '../../shared/auth/AuthProvider';
-import {
-  AppText,
-  Button,
-  FormError,
-  TextField,
-  useToast,
-} from '../../shared/ui';
+import { Button, FormError, TextField, useToast } from '../../shared/ui';
 import { authApi } from './authApi';
 import { GoogleSignInButton } from './GoogleSignInButton';
-import { EMAIL_PATTERN, useDirtyGuard, useSubmit } from './formHooks';
+import { EMAIL_PATTERN, useAuthSubmit, useDirtyGuard } from './formHooks';
 
 // U03 - Dang nhap
 export function LoginForm({
@@ -23,15 +17,15 @@ export function LoginForm({
 }) {
   const session = useSessionManager();
   const api = useMemo(() => authApi(session), [session]);
-  const { open, close, setDirty } = useModal();
+  const { open, close, setDirty, state } = useModal();
   const toast = useToast();
   const [email, setEmail] = useState(initialEmail);
-  const [googleBusy, setGoogleBusy] = useState(false);
+  const passwordInput = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [password, setPassword] = useState('');
   const [local, setLocal] = useState<Record<string, string>>({});
-  const submit = useSubmit();
-  const busy = submit.pending || googleBusy;
-  useDirtyGuard(email !== initialEmail || password !== '' || busy);
+  const submit = useAuthSubmit();
+  const busy = state.busy;
+  useDirtyGuard(email !== initialEmail || password !== '');
 
   const goTo = (route: Parameters<typeof open>[0]) => {
     if (busy) return;
@@ -69,9 +63,6 @@ export function LoginForm({
   const unverified = submit.error?.code === 'EMAIL_NOT_VERIFIED';
   return (
     <View style={styles.form}>
-      <AppText muted>
-        Đăng nhập để lưu nơi học yêu thích và quản lý đóng góp.
-      </AppText>
       <TextField
         label="Email"
         value={email}
@@ -87,9 +78,13 @@ export function LoginForm({
         autoComplete="email"
         textContentType="emailAddress"
         returnKeyType="next"
+        maxLength={254}
+        onSubmitEditing={() => passwordInput.current?.focus()}
+        submitBehavior="submit"
         error={local.email ?? submit.fields.email}
       />
       <TextField
+        ref={passwordInput}
         label="Mật khẩu"
         value={password}
         onChangeText={value => {
@@ -100,9 +95,11 @@ export function LoginForm({
         editable={!busy}
         secureTextEntry
         autoCapitalize="none"
+        autoCorrect={false}
         autoComplete="current-password"
         textContentType="password"
         returnKeyType="done"
+        maxLength={72}
         onSubmitEditing={onSubmit}
         error={local.password ?? submit.fields.password}
       />
@@ -111,7 +108,7 @@ export function LoginForm({
         title="Đăng nhập"
         onPress={onSubmit}
         loading={submit.pending}
-        disabled={googleBusy}
+        disabled={busy}
       />
       {unverified && (
         <Button
@@ -131,11 +128,7 @@ export function LoginForm({
           goTo({ name: 'auth', mode: 'forgot', email: email.trim() })
         }
       />
-      <GoogleSignInButton
-        onAuthenticated={onAuthenticated}
-        disabled={submit.pending}
-        onBusyChange={setGoogleBusy}
-      />
+      <GoogleSignInButton onAuthenticated={onAuthenticated} />
       <Button
         variant="ghost"
         title="Chưa có tài khoản? Đăng ký"
@@ -148,5 +141,5 @@ export function LoginForm({
   );
 }
 const styles = StyleSheet.create({
-  form: { gap: 16 },
+  form: { gap: 12 },
 });

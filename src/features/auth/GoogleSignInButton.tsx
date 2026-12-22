@@ -5,28 +5,23 @@ import { useSessionManager } from '../../shared/auth/AuthProvider';
 import { colors } from '../../shared/theme/tokens';
 import { AppText, Button, FormError, useToast } from '../../shared/ui';
 import { authApi } from './authApi';
-import { useSubmit } from './formHooks';
+import { useAuthSubmit } from './formHooks';
 import { requestGoogleIdToken } from './googleSignIn';
 
 // U03 - "Tiep tuc voi Google": the same session result as email login.
 export function GoogleSignInButton({
   onAuthenticated,
-  disabled,
-  onBusyChange,
 }: {
   onAuthenticated: () => void;
-  disabled?: boolean;
-  onBusyChange?: (busy: boolean) => void;
 }) {
   const session = useSessionManager();
   const api = useMemo(() => authApi(session), [session]);
-  const { close, setDirty } = useModal();
+  const { close, setDirty, state } = useModal();
   const toast = useToast();
-  const submit = useSubmit();
+  const submit = useAuthSubmit();
 
   const onPress = async () => {
-    if (disabled || submit.pending) return;
-    onBusyChange?.(true);
+    if (state.busy) return;
     const done = await submit.run(async () => {
       const idToken = await requestGoogleIdToken();
       if (!idToken) {
@@ -35,7 +30,6 @@ export function GoogleSignInButton({
       await session.startSession(await api.loginWithGoogle(idToken));
       return true;
     });
-    onBusyChange?.(false);
     if (done) {
       setDirty(false);
       close();
@@ -59,7 +53,7 @@ export function GoogleSignInButton({
         title="Tiếp tục với Google"
         onPress={onPress}
         loading={submit.pending}
-        disabled={disabled}
+        disabled={state.busy}
       />
     </View>
   );

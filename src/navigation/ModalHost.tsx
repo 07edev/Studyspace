@@ -382,7 +382,7 @@ export function ModalHost({
     bare = false,
     dismissible = true,
   } = presentation(state.active);
-  const dismiss = request ? () => answer(false) : state.pending ? stay : dismissible ? close : () => {};
+  const dismiss = request ? () => answer(false) : state.busy ? () => {} : state.pending ? stay : dismissible ? close : () => {};
   return (
     <Modal
       visible
@@ -431,8 +431,10 @@ export function ModalHost({
                 accessibilityRole="button"
                 accessibilityLabel="Đóng"
                 testID="modal-close"
+                disabled={state.busy}
+                accessibilityState={{ disabled: state.busy }}
                 onPress={close}
-                style={styles.close}
+                style={[styles.close, state.busy && styles.closeDisabled]}
               >
                 <X size={23} color={colors.ink} />
               </Pressable>
@@ -538,6 +540,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   grow: { flex: 1 },
+  closeDisabled: { opacity: 0.4 },
   close: {
     minWidth: 48,
     minHeight: 48,

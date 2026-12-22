@@ -146,6 +146,21 @@ describe('guest', () => {
 });
 
 describe('login (U03)', () => {
+  test('shows and masks a password without losing its value', async () => {
+    const { session } = makeApp({});
+    await mount(session);
+    await press('Đăng nhập');
+    await type('Mật khẩu', 'Str0ngPassw0rd');
+    const password = () => tree.root.findAllByType(TextInput).find(i => i.props.accessibilityLabel === 'Mật khẩu')!;
+    const toggle = (label: string) => tree.root.find(n => n.props.accessibilityLabel === label && typeof n.props.onPress === 'function');
+    expect(password().props.secureTextEntry).toBe(true);
+    await ReactTestRenderer.act(async () => toggle('Hiện mật khẩu').props.onPress());
+    expect(password().props.secureTextEntry).toBe(false);
+    expect(password().props.value).toBe('Str0ngPassw0rd');
+    await ReactTestRenderer.act(async () => toggle('Ẩn mật khẩu').props.onPress());
+    expect(password().props.secureTextEntry).toBe(true);
+  });
+
   test('validates locally before calling the server', async () => {
     const { session, calls } = makeApp({});
     await mount(session);
@@ -248,6 +263,38 @@ describe('login (U03)', () => {
     expect(texts()).toContain('an@example.test');
     expect(tree.root.findAllByType(Modal)).toHaveLength(1);
   });
+
+  test('keeps login open and disables competing actions until the request finishes', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const { session, calls } = makeApp({
+      '/auth/login': async () => {
+        await gate;
+        return failure(401, 'INVALID_CREDENTIALS', 'Email hoặc mật khẩu không đúng.');
+      },
+    });
+    await mount(session);
+    await press('Đăng nhập');
+    await type('Email', 'an@example.test');
+    await type('Mật khẩu', 'Str0ngPassw0rd');
+    let request!: Promise<void>;
+    await ReactTestRenderer.act(async () => {
+      request = tree.root.findAllByType(Button).filter(b => b.props.title === 'Đăng nhập').pop()!.props.onPress();
+    });
+    const close = () => tree.root.find(n => n.props.testID === 'modal-close' && typeof n.props.onPress === 'function');
+    expect(close().props.disabled).toBe(true);
+    expect(button('Tiếp tục với Google')?.props.disabled).toBe(true);
+    expect(button('Quên mật khẩu?')?.props.disabled).toBe(true);
+    await ReactTestRenderer.act(async () => {
+      close().props.onPress();
+      tree.root.findByType(Modal).props.onRequestClose();
+    });
+    expect(modalOpen()).toBe(true);
+    expect(calls).toHaveLength(1);
+    await ReactTestRenderer.act(async () => { release(); await request; });
+    expect(close().props.disabled).toBe(false);
+    expect(texts()).toContain('Email hoặc mật khẩu không đúng.');
+  });
 });
 
 describe('google sign-in (U03)', () => {
@@ -318,6 +365,30 @@ describe('google sign-in (U03)', () => {
 });
 
 describe('register + verify (U01, U02)', () => {
+  test('locks verification while resending and clears the old code on success', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const { session, calls } = makeApp({
+      '/auth/login': () => failure(403, 'EMAIL_NOT_VERIFIED', 'Email chưa được xác minh.'),
+      '/auth/email/resend-otp': async () => { await gate; return ok({ message: 'ok' }); },
+    });
+    await mount(session);
+    await press('Đăng nhập');
+    await type('Email', 'an@example.test');
+    await type('Mật khẩu', 'Str0ngPassw0rd');
+    await pressLast('Đăng nhập');
+    await press('Xác minh email');
+    await type('Mã xác minh', '123456');
+    let request!: Promise<void>;
+    await ReactTestRenderer.act(async () => { request = button('Gửi lại mã')!.props.onPress(); });
+    expect(button('Xác minh')?.props.disabled).toBe(true);
+    await press('Xác minh');
+    expect(calls.map(c => c.path)).toEqual(['/auth/login', '/auth/email/resend-otp']);
+    await ReactTestRenderer.act(async () => { release(); await request; });
+    const otp = tree.root.findAllByType(TextInput).find(i => i.props.accessibilityLabel === 'Mã xác minh');
+    expect(otp?.props.value).toBe('');
+    expect(tree.root.findAllByType(Button).find(b => b.props.title.startsWith('Gửi lại mã sau'))?.props.disabled).toBe(true);
+  });
   test('blocks weak or mismatched passwords locally', async () => {
     const { session, calls } = makeApp({});
     await mount(session);

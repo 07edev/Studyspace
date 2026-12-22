@@ -35,4 +35,15 @@ describe('abuse protection', () => {
     expect(second.body.error.retryAfterSeconds).toBeGreaterThan(0);
     expect(second.headers['retry-after']).toBeTruthy();
   });
+
+  it('preserves pending registration credentials when a retry is rejected by cooldown', async () => {
+    const email = 'pending-cooldown@example.test';
+    const password = 'Str0ngPassw0rd';
+    const body = { email, displayName: 'Original', password, confirmPassword: password };
+    await post('/auth/register', body).expect(201);
+    const otp = env.otp(email, 'EMAIL_VERIFY');
+    await post('/auth/register', { ...body, displayName: 'Changed', password: 'An0therPassword', confirmPassword: 'An0therPassword' }).expect(429);
+    const verified = await post('/auth/email/verify', { email, otp }).expect(200);
+    expect(verified.body.data.user.profile.displayName).toBe('Original');
+  });
 });

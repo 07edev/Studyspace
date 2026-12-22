@@ -92,7 +92,9 @@ export class AuthService {
       code: 'VALIDATION_ERROR',
     });
     const existing = await this.users.findOne({ emailNormalized: email });
-    if (existing && existing.status !== AccountStatus.PENDING_VERIFICATION) {
+    if (existing && (
+      existing.status !== AccountStatus.PENDING_VERIFICATION || existing.emailVerified || existing.role !== Role.USER
+    )) {
       throw new ApiException(409, 'EMAIL_ALREADY_EXISTS', 'Email đã được sử dụng.', [
         { field: 'email', rule: 'unique', message: 'Email đã được sử dụng.' },
       ]);
@@ -106,13 +108,36 @@ export class AuthService {
       }
     }
     const passwordHash = await this.passwords.hash(dto.password);
+    // Issue before changing a pending signup so cooldown cannot overwrite its password.
+    const issued = await this.otp.issue({
+      purpose: EMAIL_VERIFY,
+      emailNormalized: email,
+      target: sha256(passwordHash),
+    });
     try {
       if (existing) {
         // An unverified signup can be retried (also stops someone squatting an email).
-        existing.passwordHash = passwordHash;
-        existing.phoneNormalized = phone;
-        existing.profile = { ...existing.profile, displayName: dto.displayName.trim() };
-        await existing.save();
+        // Only update a still-pending signup. Google/OTP may have activated it during hashing.
+        const updated = await this.users.findOneAndUpdate(
+          {
+            _id: existing._id,
+            status: AccountStatus.PENDING_VERIFICATION,
+            emailVerified: { $ne: true },
+            role: Role.USER,
+          },
+          {
+            $set: {
+              passwordHash,
+              profile: { ...existing.profile, displayName: dto.displayName.trim() },
+              ...(phone ? { phoneNormalized: phone } : {}),
+            },
+            ...(!phone ? { $unset: { phoneNormalized: 1 } } : {}),
+          },
+          { returnDocument: 'after' },
+        );
+        if (!updated) {
+          throw new ApiException(409, 'EMAIL_ALREADY_EXISTS', 'Email đã được sử dụng.');
+        }
       } else {
         await this.users.create({
           emailNormalized: email,
@@ -126,6 +151,7 @@ export class AuthService {
         });
       }
     } catch (error) {
+      await this.otp.discard(issued.challengeId).catch(() => undefined);
       if (isDuplicate(error)) {
         const field = JSON.stringify((error as { keyPattern?: unknown }).keyPattern ?? {});
         throw field.includes('phone')
@@ -134,7 +160,6 @@ export class AuthService {
       }
       throw error;
     }
-    const issued = await this.otp.issue({ purpose: EMAIL_VERIFY, emailNormalized: email });
     await this.sendOtpOrDiscard({ email }, EMAIL_VERIFY, issued);
     return {
       email,
@@ -146,9 +171,23 @@ export class AuthService {
 
   async verifyEmail(emailInput: string, code: string): Promise<SessionResult> {
     const email = normalizeEmail(emailInput);
-    await this.otp.verify({ purpose: EMAIL_VERIFY, emailNormalized: email, code });
+    const challenge = await this.otp.verify({ purpose: EMAIL_VERIFY, emailNormalized: email, code });
+    const pending = await this.users.findOne({
+      emailNormalized: email,
+      status: AccountStatus.PENDING_VERIFICATION,
+      role: Role.USER,
+    }).select('+passwordHash');
+    // Tie the OTP to the exact signup credentials. Older challenges can still be used
+    // if the pending signup has not changed since the code was issued.
+    if (!pending?.passwordHash || (
+      challenge.target
+        ? challenge.target !== sha256(pending.passwordHash)
+        : pending.updatedAt.getTime() > challenge.createdAt.getTime()
+    )) {
+      throw new ApiException(422, 'OTP_INVALID', 'Mã xác minh không đúng. Vui lòng yêu cầu mã mới.');
+    }
     const user = await this.users.findOneAndUpdate(
-      { emailNormalized: email, status: AccountStatus.PENDING_VERIFICATION },
+      { _id: pending._id, status: AccountStatus.PENDING_VERIFICATION, passwordHash: pending.passwordHash },
       { $set: { status: AccountStatus.ACTIVE, emailVerified: true, lastLoginAt: new Date() } },
       { returnDocument: 'after' },
     );
@@ -160,10 +199,14 @@ export class AuthService {
 
   async resendVerification(emailInput: string) {
     const email = normalizeEmail(emailInput);
-    const user = await this.users.findOne({ emailNormalized: email });
+    const user = await this.users.findOne({ emailNormalized: email }).select('+passwordHash');
     // Same answer whether or not the account exists (no account enumeration).
-    if (user?.status === AccountStatus.PENDING_VERIFICATION) {
-      const issued = await this.otp.issue({ purpose: EMAIL_VERIFY, emailNormalized: email });
+    if (user?.status === AccountStatus.PENDING_VERIFICATION && user.passwordHash) {
+      const issued = await this.otp.issue({
+        purpose: EMAIL_VERIFY,
+        emailNormalized: email,
+        target: sha256(user.passwordHash),
+      });
       await this.sendOtpOrDiscard({ email }, EMAIL_VERIFY, issued);
     }
     return message('Nếu email hợp lệ, mã xác minh mới đã được gửi.');
@@ -197,19 +240,51 @@ export class AuthService {
       throw new ApiException(401, 'GOOGLE_TOKEN_INVALID', 'Email Google chưa được xác minh.');
     }
     const email = normalizeEmail(profile.email);
+    const displayName = (profile.name?.trim() || email.split('@')[0]).slice(0, 100);
     let user = await this.users.findOne({ emailNormalized: email });
     if (user) {
       this.assertCanLogin(user, true);
-      if (!user.authProviders.includes('GOOGLE')) {
-        user.authProviders.push('GOOGLE');
+      // Gmail and Google Workspace can prove current mailbox ownership. Other Google
+      // accounts may have verified an external email whose ownership has since changed.
+      if (!user.authProviders.includes('GOOGLE') && !email.endsWith('@gmail.com') && !profile.hostedDomain) {
+        throw new ApiException(
+          403,
+          'GOOGLE_LINK_VERIFICATION_REQUIRED',
+          'Email này chưa được liên kết với Google. Vui lòng đăng nhập bằng email và mật khẩu.',
+        );
       }
-      // Google proved ownership of this email, so a pending signup is now verified.
-      user.emailVerified = true;
-      if (user.status === AccountStatus.PENDING_VERIFICATION) {
-        user.status = AccountStatus.ACTIVE;
+      const pending = user.status === AccountStatus.PENDING_VERIFICATION;
+      const filter = { _id: user._id, emailNormalized: email, status: user.status, deletedAt: null };
+      if (pending) {
+        // A pending signup's password and phone were supplied before email ownership
+        // was proven. Do not activate them when the real owner signs in with Google.
+        user = await this.users.findOneAndUpdate(
+          { ...filter, role: Role.USER, emailVerified: { $ne: true } },
+          {
+            $set: {
+              emailVerified: true,
+              status: AccountStatus.ACTIVE,
+              authProviders: ['GOOGLE'],
+              profile: { displayName },
+              lastLoginAt: new Date(),
+            },
+            $unset: { passwordHash: 1, phoneNormalized: 1 },
+          },
+          { returnDocument: 'after' },
+        );
+      } else {
+        user = await this.users.findOneAndUpdate(
+          filter,
+          {
+            $set: { emailVerified: true, lastLoginAt: new Date() },
+            $addToSet: { authProviders: 'GOOGLE' },
+          },
+          { returnDocument: 'after' },
+        );
       }
-      user.lastLoginAt = new Date();
-      await user.save();
+      if (!user) {
+        throw new ApiException(409, 'ACCOUNT_CHANGED', 'Tài khoản vừa thay đổi. Vui lòng thử đăng nhập lại.');
+      }
     } else {
       user = await this.users.create({
         emailNormalized: email,
@@ -217,7 +292,7 @@ export class AuthService {
         status: AccountStatus.ACTIVE,
         emailVerified: true,
         authProviders: ['GOOGLE'],
-        profile: { displayName: (profile.name ?? email.split('@')[0]).slice(0, 100) },
+        profile: { displayName },
         lastLoginAt: new Date(),
       });
     }
