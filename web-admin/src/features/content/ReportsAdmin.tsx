@@ -47,13 +47,19 @@ export function ReportsAdminPage({ embedded, initialStatus = 'OPEN' }: { embedde
   const [q, setQ] = useState('');
   const [status, setStatus] = useState(initialStatus);
   const [targetType, setTargetType] = useState('');
+  const [targetId, setTargetId] = useState('');
   const [assignedTo, setAssignedTo] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [assigning, setAssigning] = useState<AdminReport>();
   const filters = compact({
     q: useDebounced(q),
     status,
     targetType,
+    targetId,
     assignedTo: assignedTo === 'me' ? admin.id : assignedTo,
+    from,
+    to,
   });
   const list = usePagedQuery<AdminReport>(queryKeys.reports.list(filters), '/admin/reports', filters);
 
@@ -101,6 +107,7 @@ export function ReportsAdminPage({ embedded, initialStatus = 'OPEN' }: { embedde
           <TextField label="Tìm kiếm" value={q} onChange={event => setQ(event.target.value)} placeholder="Mã báo cáo/đối tượng hoặc mô tả" maxLength={100} />
           <SelectField label="Trạng thái" value={status} onChange={event => setStatus(event.target.value)} options={statusOptions(['OPEN', 'ASSIGNED', 'RESOLVED', 'REJECTED'])} placeholder="Tất cả" />
           <SelectField label="Đối tượng" value={targetType} onChange={event => setTargetType(event.target.value)} options={Object.entries(TARGET_LABEL).map(([value, label]) => ({ value, label }))} placeholder="Tất cả" />
+          <TextField label="Mã đối tượng" value={targetId} onChange={event => setTargetId(event.target.value.trim())} maxLength={24} />
           <SelectField
             label="Người xử lý"
             value={assignedTo}
@@ -108,6 +115,8 @@ export function ReportsAdminPage({ embedded, initialStatus = 'OPEN' }: { embedde
             options={[{ value: 'me', label: 'Giao cho tôi' }, { value: 'none', label: 'Chưa phân công' }]}
             placeholder="Tất cả"
           />
+          <TextField label="Từ ngày" type="date" value={from} onChange={event => setFrom(event.target.value)} />
+          <TextField label="Đến ngày" type="date" value={to} onChange={event => setTo(event.target.value)} />
         </div>
       </Card>
       <DataTable query={list} columns={columns} rowKey={report => report.id} page={list.page} onPageChange={list.setPage} caption="Danh sách báo cáo" emptyTitle="Không có báo cáo phù hợp" />
