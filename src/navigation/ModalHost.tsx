@@ -65,7 +65,13 @@ function presentation(
     case 'auth-required':
       return { title: 'Đăng nhập để tiếp tục', size: 'C' };
     case 'feature':
-      if (route.feature === 'favorites' || route.feature === 'suggestions') {
+      if (
+        route.feature === 'favorites' ||
+        route.feature === 'suggestions' ||
+        route.feature === 'my-posts' ||
+        route.feature === 'saved-posts' ||
+        route.feature === 'my-documents'
+      ) {
         return { title: features[route.feature].title, size: 'F', scrollable: false };
       }
       return { title: features[route.feature].title, size: 'L' };
@@ -74,7 +80,7 @@ function presentation(
     case 'document-editor':
       return { title: 'Chia sẻ tài liệu', size: 'F' };
     case 'post-comments':
-      return { title: 'Bình luận', size: 'L' };
+      return { title: 'Chi tiết bài viết', size: 'F' };
     case 'report-content':
       return { title: 'Báo cáo nội dung', size: 'L' };
     case 'document-detail':
@@ -205,7 +211,7 @@ function ModalContent({
     case 'post-editor':
       return <PostEditorModal postId={route.postId} />;
     case 'document-editor':
-      return <DocumentEditorModal />;
+      return <DocumentEditorModal documentId={route.documentId} />;
     case 'post-comments':
       return <PostCommentsModal postId={route.postId} />;
     case 'report-content':

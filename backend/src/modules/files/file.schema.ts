@@ -6,6 +6,7 @@ export enum FilePurpose {
   PLACE_IMAGE = 'PLACE_IMAGE',
   REVIEW_IMAGE = 'REVIEW_IMAGE',
   POST_IMAGE = 'POST_IMAGE',
+  POST_VIDEO = 'POST_VIDEO',
   DOCUMENT = 'DOCUMENT',
   EVIDENCE = 'EVIDENCE',
 }
@@ -45,7 +46,8 @@ export class FileAsset {
   @Prop({ type: String, enum: Object.values(FileStatus), default: FileStatus.INITIATED, index: true })
   status: FileStatus;
 
-  @Prop({ type: Date, index: true })
+  // TTL index below (schema.index); a second `index: true` here would stop the TTL from being created.
+  @Prop({ type: Date })
   expiresAt?: Date;
 
   @Prop({ type: Date })

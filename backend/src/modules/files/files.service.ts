@@ -12,6 +12,7 @@ import { FileUploadInitDto } from './dto/files.dto';
 import { FileReadyRef } from '../users/ports';
 
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const VIDEO_TYPES = new Set(['video/mp4', 'video/webm']);
 const DOCUMENT_TYPES = new Set([
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -19,9 +20,13 @@ const DOCUMENT_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'text/plain',
 ]);
-const notFound = () => new ApiException(404, 'FILE_NOT_FOUND', 'Không tìm thấy tệp.');
+// Spec: /complete answers FILE_NOT_FOUND; status/delete/access answer NOT_FOUND.
+const notFound = (code: 'FILE_NOT_FOUND' | 'NOT_FOUND' = 'FILE_NOT_FOUND') =>
+  new ApiException(404, code, 'Không tìm thấy tệp.');
 const unsupported = () =>
-  new ApiException(422, 'FILE_TYPE_UNSUPPORTED', 'Định dạng tệp không được hỗ trợ cho mục đích này.');
+  new ApiException(415, 'FILE_TYPE_UNSUPPORTED', 'Định dạng tệp không được hỗ trợ cho mục đích này.');
+const tooLarge = (limit: number) =>
+  new ApiException(413, 'FILE_TOO_LARGE', `Tệp vượt quá dung lượng cho phép (${Math.round(limit / 1_000_000)} MB).`);
 const fileConflict = (code: string, message: string) => new ApiException(409, code, message);
 
 @Injectable()
@@ -36,28 +41,32 @@ export class FilesService extends FileReadyRef {
     super();
   }
 
-  private objectId(id: string) {
-    if (!isValidObjectId(id)) throw notFound();
+  private objectId(id: string, code: 'FILE_NOT_FOUND' | 'NOT_FOUND' = 'FILE_NOT_FOUND') {
+    if (!isValidObjectId(id)) throw notFound(code);
     return new Types.ObjectId(id);
   }
 
-  private accepts(purpose: FilePurpose, contentType: string, sizeBytes: number) {
-    if (purpose === FilePurpose.DOCUMENT) {
-      return DOCUMENT_TYPES.has(contentType) && sizeBytes <= 20_000_000;
+  /** MIME and size policy per purpose (FileUploadInit: images ≤10 MB, documents ≤20 MB). */
+  private policy(purpose: FilePurpose): { types: Set<string>; maxBytes: number } {
+    if (purpose === FilePurpose.DOCUMENT) return { types: DOCUMENT_TYPES, maxBytes: 20_000_000 };
+    if (purpose === FilePurpose.POST_VIDEO) return { types: VIDEO_TYPES, maxBytes: 100_000_000 };
+    if (purpose === FilePurpose.EVIDENCE) {
+      return { types: new Set([...IMAGE_TYPES, ...DOCUMENT_TYPES]), maxBytes: 20_000_000 };
     }
-    if ([FilePurpose.AVATAR, FilePurpose.PLACE_IMAGE, FilePurpose.REVIEW_IMAGE, FilePurpose.POST_IMAGE].includes(purpose)) {
-      return IMAGE_TYPES.has(contentType) && sizeBytes <= 10_000_000;
-    }
-    return purpose === FilePurpose.EVIDENCE &&
-      (IMAGE_TYPES.has(contentType) || DOCUMENT_TYPES.has(contentType)) &&
-      sizeBytes <= 20_000_000;
+    return { types: IMAGE_TYPES, maxBytes: 10_000_000 };
+  }
+
+  private assertAccepted(purpose: FilePurpose, contentType: string, sizeBytes: number) {
+    const { types, maxBytes } = this.policy(purpose);
+    if (!types.has(contentType)) throw unsupported();
+    if (sizeBytes > maxBytes) throw tooLarge(maxBytes);
   }
 
   async initiate(ownerId: string, dto: FileUploadInitDto) {
     if (!this.storage.isConfigured()) {
       throw new ApiException(503, 'FILE_STORAGE_NOT_CONFIGURED', 'Dịch vụ lưu trữ tệp chưa được cấu hình.');
     }
-    if (!this.accepts(dto.purpose, dto.contentType, dto.sizeBytes)) throw unsupported();
+    this.assertAccepted(dto.purpose, dto.contentType, dto.sizeBytes);
 
     const now = new Date();
     const quotaStart = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -175,10 +184,10 @@ export class FilesService extends FileReadyRef {
 
   async status(ownerId: string, fileId: string) {
     const file = await this.files.findOne({
-      _id: this.objectId(fileId),
+      _id: this.objectId(fileId, 'NOT_FOUND'),
       ownerId: this.objectId(ownerId),
     });
-    if (!file) throw notFound();
+    if (!file) throw notFound('NOT_FOUND');
     if (file.status === FileStatus.INITIATED && file.expiresAt && file.expiresAt <= new Date()) {
       await this.files.updateOne({ _id: file._id, status: FileStatus.INITIATED }, { $set: { status: FileStatus.EXPIRED } });
       file.status = FileStatus.EXPIRED;
@@ -188,10 +197,10 @@ export class FilesService extends FileReadyRef {
 
   async remove(ownerId: string, fileId: string) {
     const file = await this.files.findOne({
-      _id: this.objectId(fileId),
+      _id: this.objectId(fileId, 'NOT_FOUND'),
       ownerId: this.objectId(ownerId),
     }).select('+storageKey');
-    if (!file) throw notFound();
+    if (!file) throw notFound('NOT_FOUND');
     if (file.status === FileStatus.READY) {
       throw fileConflict('FILE_IN_USE', 'Tệp đã sẵn sàng; không thể xóa qua API upload.');
     }
@@ -200,8 +209,9 @@ export class FilesService extends FileReadyRef {
   }
 
   async createAccess(fileId: string, actor?: IdentityContext) {
-    const file = await this.files.findById(this.objectId(fileId)).select('+storageKey');
-    if (!file || file.status !== FileStatus.READY) {
+    const file = await this.files.findById(this.objectId(fileId, 'NOT_FOUND')).select('+storageKey');
+    if (!file) throw notFound('NOT_FOUND');
+    if (file.status !== FileStatus.READY) {
       throw fileConflict('FILE_NOT_READY', 'Tệp chưa sẵn sàng để truy cập.');
     }
     const viewerId = actor?.userId;
@@ -223,7 +233,10 @@ export class FilesService extends FileReadyRef {
     return {
       url,
       expiresAt,
-      previewSupported: file.contentType === 'application/pdf' || file.contentType.startsWith('image/'),
+      previewSupported:
+        file.contentType === 'application/pdf' ||
+        file.contentType.startsWith('image/') ||
+        file.contentType.startsWith('video/'),
     };
   }
 
@@ -272,6 +285,13 @@ export class FilesService extends FileReadyRef {
       } catch {
         return false;
       }
+    }
+    if (contentType === 'video/mp4') {
+      return bytes.length >= 12 && bytes.subarray(4, 8).toString('ascii') === 'ftyp';
+    }
+    if (contentType === 'video/webm') {
+      return bytes.length >= 4 &&
+        bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
     }
     return false;
   }

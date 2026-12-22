@@ -3,16 +3,17 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/auth.decorators';
 import type { IdentityContext } from '../../common/identity';
 import type { RequestWithId } from '../../common/middleware/request-id.middleware';
-import { CreateReportDto, ReportsQuery } from './dto/reports.dto';
+import { CreateReportDto, MyReportsQuery } from './dto/reports.dto';
 import { ReportsService } from './reports.service';
 
+// Reports (USER) — 3 operations: POST /reports, GET /users/me/reports, GET /users/me/reports/{id}.
 @ApiTags('Reports')
 @ApiBearerAuth()
-@Controller('reports')
+@Controller()
 export class ReportsController {
   constructor(private readonly reports: ReportsService) {}
 
-  @Post()
+  @Post('reports')
   create(
     @CurrentUser() actor: IdentityContext,
     @Body() dto: CreateReportDto,
@@ -21,12 +22,12 @@ export class ReportsController {
     return this.reports.create(actor.userId, dto, req.requestId);
   }
 
-  @Get('mine')
-  mine(@CurrentUser() actor: IdentityContext, @Query() query: ReportsQuery) {
+  @Get('users/me/reports')
+  mine(@CurrentUser() actor: IdentityContext, @Query() query: MyReportsQuery) {
     return this.reports.mine(actor.userId, query);
   }
 
-  @Get(':reportId')
+  @Get('users/me/reports/:reportId')
   detail(@CurrentUser() actor: IdentityContext, @Param('reportId') reportId: string) {
     return this.reports.detail(actor.userId, reportId);
   }

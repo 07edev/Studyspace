@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post as PostMethod, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post as PostMethod, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, OptionalAuth } from '../../common/decorators/auth.decorators';
 import type { IdentityContext } from '../../common/identity';
@@ -13,8 +13,12 @@ export class CommentsController {
 
   @OptionalAuth()
   @Get('posts/:postId/comments')
-  list(@Param('postId') postId: string, @Query() query: CommentsQuery) {
-    return this.comments.list(postId, query);
+  list(
+    @Param('postId') postId: string,
+    @Query() query: CommentsQuery,
+    @CurrentUser() actor?: IdentityContext,
+  ) {
+    return this.comments.list(postId, query, actor?.userId);
   }
 
   @PostMethod('posts/:postId/comments')
@@ -39,5 +43,16 @@ export class CommentsController {
   @Delete('comments/:commentId')
   async remove(@Param('commentId') commentId: string, @CurrentUser() actor: IdentityContext) {
     await this.comments.remove(commentId, actor.userId);
+  }
+
+  @Put('comments/:commentId/likes/me')
+  like(@Param('commentId') commentId: string, @CurrentUser() actor: IdentityContext) {
+    return this.comments.like(commentId, actor.userId);
+  }
+
+  @HttpCode(204)
+  @Delete('comments/:commentId/likes/me')
+  async unlike(@Param('commentId') commentId: string, @CurrentUser() actor: IdentityContext) {
+    await this.comments.unlike(commentId, actor.userId);
   }
 }

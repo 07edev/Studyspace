@@ -39,6 +39,10 @@ export const POST_IMAGE_RULES: UploadRules = {
   maxBytes: 10 * 1024 * 1024,
   mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
 };
+export const POST_VIDEO_RULES: UploadRules = {
+  maxBytes: 100 * 1024 * 1024,
+  mimeTypes: ['video/mp4', 'video/webm'],
+};
 export const DOCUMENT_RULES: UploadRules = {
   maxBytes: 20 * 1024 * 1024,
   mimeTypes: [

@@ -28,6 +28,9 @@ export class CreatePostDto {
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
   imageFileIds?: string[];
 
+  @IsOptional() @IsArray() @ArrayMaxSize(1) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
+  videoFileIds?: string[];
+
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
   documentIds?: string[];
 
@@ -55,6 +58,9 @@ export class PatchPostDto {
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
   imageFileIds?: string[];
 
+  @IsOptional() @IsArray() @ArrayMaxSize(1) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
+  videoFileIds?: string[];
+
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @Matches(OBJECT_ID, { each: true })
   documentIds?: string[];
 
@@ -75,13 +81,14 @@ export class PostsQuery extends PageQuery {
   @IsOptional() @IsString() @Matches(OBJECT_ID)
   authorId?: string;
 
-  @IsOptional() @IsIn([PostStatus.DRAFT, PostStatus.PUBLISHED, PostStatus.HIDDEN])
-  status?: PostStatus.DRAFT | PostStatus.PUBLISHED | PostStatus.HIDDEN;
+  @IsOptional() @IsIn(Object.values(PostStatus))
+  status?: PostStatus;
 
   @IsOptional() @IsIn(['NEWEST', 'POPULAR'])
   sort?: 'NEWEST' | 'POPULAR';
 }
 
+// ContentModerate. `expectedVersion` is an optional extension: when sent, a stale screen gets 409.
 export class PostModerationDto {
   @IsIn(['HIDE', 'RESTORE'])
   action: 'HIDE' | 'RESTORE';
@@ -89,6 +96,6 @@ export class PostModerationDto {
   @trim() @IsString() @MinLength(10) @MaxLength(1000)
   reason: string;
 
-  @Type(() => Number) @IsInt() @Min(1) @Max(1_000_000)
-  expectedVersion: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1_000_000)
+  expectedVersion?: number;
 }

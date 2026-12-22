@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/auth.decorators';
 import type { IdentityContext } from '../../common/identity';
@@ -21,6 +21,7 @@ export class NotificationsController {
     return this.notifications.unreadCount(actor.userId);
   }
 
+  @HttpCode(200)
   @Post('read-all')
   readAll(@CurrentUser() actor: IdentityContext) {
     return this.notifications.readAll(actor.userId);
