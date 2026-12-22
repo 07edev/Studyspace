@@ -63,6 +63,8 @@ function presentation(
   scrollable?: boolean;
   /** Không vẽ thanh tiêu đề/nút X chung: nội dung tự vẽ toàn bộ, kể cả nút đóng. */
   bare?: boolean;
+  /** false: chạm nền và nút Back không đóng; chỉ nút đóng do nội dung tự vẽ mới đóng được. */
+  dismissible?: boolean;
 } {
   switch (route.name) {
     case 'auth':
@@ -70,7 +72,8 @@ function presentation(
     case 'session-ended':
       return { title: 'Phiên đã kết thúc', size: 'C' };
     case 'noel-gift':
-      return { title: 'Quà từ ông già Noel', size: 'C', bare: true };
+      // Nút X chỉ hiện sau khi thông điệp mở xong, nên không cho đóng bằng nền/Back.
+      return { title: 'Quà từ ông già Noel', size: 'C', bare: true, dismissible: false };
     case 'auth-required':
       return { title: 'Đăng nhập để tiếp tục', size: 'C' };
     case 'feature':
@@ -374,14 +377,21 @@ export function ModalHost({
     ) : null;
   }
   const covered = !!state.pending || !!request;
-  const { title, size, scrollable = true, bare = false } = presentation(state.active, session.status === 'authenticated');
+  const {
+    title,
+    size,
+    scrollable = true,
+    bare = false,
+    dismissible = true,
+  } = presentation(state.active, session.status === 'authenticated');
+  const dismiss = request ? () => answer(false) : state.pending ? stay : dismissible ? close : () => {};
   return (
     <Modal
       visible
       transparent
       animationType="fade"
       statusBarTranslucent
-      onRequestClose={request ? () => answer(false) : state.pending ? stay : close}
+      onRequestClose={dismiss}
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -391,7 +401,7 @@ export function ModalHost({
           <Pressable
             accessible={false}
             style={StyleSheet.absoluteFill}
-            onPress={request ? () => answer(false) : state.pending ? stay : close}
+            onPress={dismiss}
           />
         )}
         <SafeAreaView

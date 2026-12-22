@@ -251,7 +251,7 @@ describe('Santa gift drop', () => {
     act(() => tree.unmount());
   });
 
-  it('message modal shows the text and has only an X button to close', () => {
+  it('message modal shows the text and has only an X button to close, once the message is open', () => {
     const onClose = jest.fn();
     let tree!: ReactTestRenderer.ReactTestRenderer;
     act(() => {
@@ -259,6 +259,9 @@ describe('Santa gift drop', () => {
     });
     expect(tree.root.findAllByType(Text).some(t => t.props.children === 'Chúc bạn học tốt!')).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
+    // Chưa mở xong thông điệp thì chưa có nút đóng.
+    expect(tree.root.findAll(n => n.props.testID === 'noel-gift-close')).toHaveLength(0);
+    act(() => jest.advanceTimersByTime(3000));
     // Chỉ có đúng một nút bấm: nút X "Đóng".
     const pressables = tree.root.findAll(n => typeof n.props.onPress === 'function' && typeof n.type !== 'string');
     expect(new Set(pressables.map(n => n.props.accessibilityLabel))).toEqual(new Set(['Đóng']));

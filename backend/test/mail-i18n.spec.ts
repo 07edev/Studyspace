@@ -4,6 +4,7 @@ import request from 'supertest';
 import { ApiException } from '../src/common/api-error';
 import { loadConfig, type AppConfig } from '../src/config/configuration';
 import { BrevoMailService, type FetchLike } from '../src/modules/auth/mail.service';
+import { isNoelMail } from '../src/modules/auth/mail-noel.config';
 import { startEnv, type TestEnv } from './helpers';
 
 const baseEnv = {
@@ -96,7 +97,7 @@ describe('BrevoMailService', () => {
       }),
     );
 
-    const service = new BrevoMailService(config, fetchMock);
+    const service = new BrevoMailService(config, fetchMock, () => false);
     await service.sendOtp({ email: 'user@example.test' }, 'PASSWORD_RESET', '123456');
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -117,7 +118,49 @@ describe('BrevoMailService', () => {
     expect(payload.textContent).toMatch(/Không chia sẻ/);
     expect(payload.htmlContent).toContain('123456');
     expect(payload.tags).toEqual(['studyspace', 'otp', 'password_reset']);
+    expect(payload.htmlContent).not.toContain('Giáng sinh');
+    // Chưa có MAIL_PUBLIC_BASE_URL: dùng huy hiệu chữ, không có thẻ ảnh hỏng.
+    expect(payload.htmlContent).not.toContain('<img');
     expect(service.peekOtp()).toBeUndefined();
+  });
+
+  it('sends the Noel OTP email with the animated Noel banner when the season is on', async () => {
+    const fetchMock = vi.fn<FetchLike>(async () => new Response('{}', { status: 201 }));
+    const withLogo = { ...config, mailPublicBaseUrl: 'https://api.studyspace.vn' } as AppConfig;
+    await new BrevoMailService(withLogo, fetchMock, () => true).sendOtp(
+      { email: 'user@example.test' },
+      'EMAIL_VERIFY',
+      '246810',
+    );
+    const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(payload.subject).toBe('🎄 Mã xác minh email StudySpace');
+    expect(payload.htmlContent).toContain('Giáng sinh an lành');
+    expect(payload.htmlContent).toContain('246810');
+    expect(payload.htmlContent).toContain(
+      'src="https://api.studyspace.vn/api/v1/mail-assets/banner-noel.gif"',
+    );
+    expect(payload.textContent).toContain('246810');
+
+    const normal = vi.fn<FetchLike>(async () => new Response('{}', { status: 201 }));
+    await new BrevoMailService(withLogo, normal, () => false).sendOtp(
+      { email: 'user@example.test' },
+      'EMAIL_VERIFY',
+      '246810',
+    );
+    expect(JSON.parse(String(normal.mock.calls[0][1]?.body)).htmlContent).toContain(
+      'src="https://api.studyspace.vn/api/v1/mail-assets/banner.gif"',
+    );
+  });
+
+  it('turns the Noel mail on by mode or by the Vietnam-time window', () => {
+    expect(isNoelMail(new Date('2026-07-01T00:00:00Z'), 'force-on')).toBe(true);
+    expect(isNoelMail(new Date('2026-12-24T00:00:00Z'), 'force-off')).toBe(false);
+    expect(isNoelMail(new Date('2026-12-24T00:00:00Z'), 'auto')).toBe(true);
+    expect(isNoelMail(new Date('2026-07-01T00:00:00Z'), 'auto')).toBe(false);
+    // 14/12 17:30 UTC = 15/12 00:30 giờ VN: đã vào Noel.
+    expect(isNoelMail(new Date('2026-12-14T17:30:00Z'), 'auto')).toBe(true);
+    // 26/12 17:30 UTC = 27/12 00:30 giờ VN: đã hết.
+    expect(isNoelMail(new Date('2026-12-26T17:30:00Z'), 'auto')).toBe(false);
   });
 
   it('sends an admin invitation without password or OTP via Brevo API', async () => {
