@@ -13,7 +13,8 @@ export function MyPostsModal() {
   const [status, setStatus] = useState<PostStatus | ''>('');
   const filters = status ? { status } : {};
   const posts = usePagedQuery<Post>(tv3Keys.myPosts(filters), '/users/me/posts', filters);
-  const visiblePosts = {
+  // Posts hidden by an admin only show under their own "Bị ẩn" chip.
+  const visiblePosts = status === 'HIDDEN' ? posts : {
     ...posts,
     items: posts.items.filter(post => post.status !== 'HIDDEN'),
   };
@@ -29,13 +30,16 @@ export function MyPostsModal() {
               { value: '', label: 'Tất cả' },
               { value: 'PUBLISHED', label: 'Đã đăng' },
               { value: 'DRAFT', label: 'Bản nháp' },
+              { value: 'HIDDEN', label: 'Bị ẩn' },
             ]}
             onChange={setStatus}
           />
         )}
         renderItem={post => <MyPostRow post={post} />}
-        emptyTitle={status === 'DRAFT' ? 'Không có bản nháp' : 'Bạn chưa có bài viết'}
-        emptyDescription="Bài viết và bản nháp của bạn sẽ hiển thị ở đây."
+        emptyTitle={status === 'DRAFT' ? 'Không có bản nháp' : status === 'HIDDEN' ? 'Không có bài viết bị ẩn' : 'Bạn chưa có bài viết'}
+        emptyDescription={status === 'HIDDEN'
+          ? 'Bài viết bị quản trị viên ẩn do vi phạm quy định sẽ hiển thị ở đây.'
+          : 'Bài viết và bản nháp của bạn sẽ hiển thị ở đây.'}
       />
     </View>
   );
@@ -50,15 +54,22 @@ function MyPostRow({ post }: { post: Post }) {
       <AppText variant="heading">{post.title || '(Chưa có tiêu đề)'}</AppText>
       {!!post.content && <AppText numberOfLines={3}>{post.content}</AppText>}
       {post.status === 'PUBLISHED' && <AppText variant="caption" muted>{post.likesCount} thích · {post.commentsCount} bình luận</AppText>}
-      <View style={styles.actions}>
-        {post.status === 'PUBLISHED' && <Button title="Xem" variant="secondary" onPress={() => open({ name: 'post-comments', postId: post.id })} />}
-        <Button
-          title={post.status === 'DRAFT' ? 'Viết tiếp' : 'Chỉnh sửa'}
-          variant="secondary"
-          onPress={() => open({ name: 'post-editor', postId: post.id })}
-        />
-        <Button title="Xóa" variant="ghost" loading={interact.busy === 'delete'} onPress={() => interact.remove()} />
-      </View>
+      {post.status === 'HIDDEN' ? (
+        // The server refuses to edit or delete a hidden post (409), so no buttons here.
+        <AppText style={styles.notice}>
+          Bài viết đã bị quản trị viên ẩn do vi phạm quy định cộng đồng. Xem mục Thông báo để biết lý do.
+        </AppText>
+      ) : (
+        <View style={styles.actions}>
+          {post.status === 'PUBLISHED' && <Button title="Xem" variant="secondary" onPress={() => open({ name: 'post-comments', postId: post.id })} />}
+          <Button
+            title={post.status === 'DRAFT' ? 'Viết tiếp' : 'Chỉnh sửa'}
+            variant="secondary"
+            onPress={() => open({ name: 'post-editor', postId: post.id })}
+          />
+          <Button title="Xóa" variant="ghost" loading={interact.busy === 'delete'} onPress={() => interact.remove()} />
+        </View>
+      )}
     </Card>
   );
 }
