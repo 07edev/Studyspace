@@ -74,3 +74,10 @@ jest.mock('react-native-video', () => {
     ResizeMode: { CONTAIN: 'contain', COVER: 'cover', STRETCH: 'stretch' },
   };
 });
+
+// Test chạy theo ngày thật; ép tắt giao diện Noel để các test giữ giao diện gốc.
+// __tests__/noelTheme.test.tsx tự mock lại để kiểm tra chế độ tự động.
+jest.mock('./src/shared/theme/noel/noelConfig', () => ({
+  ...jest.requireActual('./src/shared/theme/noel/noelConfig'),
+  NOEL_MODE: 'force-off',
+}));
