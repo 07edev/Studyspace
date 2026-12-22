@@ -48,6 +48,7 @@ import {
 import { useSession } from '../shared/auth/AuthProvider';
 import { features } from '../features/pending/features';
 import { PendingFeature } from '../features/pending/PendingFeatureScreen';
+import { NoelGiftMessage } from '../shared/theme/noel/GiftMessage';
 import { colors } from '../shared/theme/tokens';
 import { AppText, Button, ConfirmDialog, EmptyState, useConfirmHost } from '../shared/ui';
 import { useModal } from './ModalCoordinator';
@@ -56,12 +57,20 @@ import type { ModalRoute, ModalSize } from './types';
 function presentation(
   route: ModalRoute,
   signedIn: boolean,
-): { title: string; size: ModalSize; scrollable?: boolean } {
+): {
+  title: string;
+  size: ModalSize;
+  scrollable?: boolean;
+  /** Không vẽ thanh tiêu đề/nút X chung: nội dung tự vẽ toàn bộ, kể cả nút đóng. */
+  bare?: boolean;
+} {
   switch (route.name) {
     case 'auth':
       return { title: authTitles[route.mode], size: 'F' };
     case 'session-ended':
       return { title: 'Phiên đã kết thúc', size: 'C' };
+    case 'noel-gift':
+      return { title: 'Quà từ ông già Noel', size: 'C', bare: true };
     case 'auth-required':
       return { title: 'Đăng nhập để tiếp tục', size: 'C' };
     case 'feature':
@@ -153,6 +162,8 @@ function ModalContent({
   switch (route.name) {
     case 'auth':
       return <AuthModal route={route} onAuthenticated={onContinue} />;
+    case 'noel-gift':
+      return <NoelGiftMessage message={route.message} onClose={close} />;
     case 'session-ended':
       return (
         <View style={styles.content}>
@@ -363,7 +374,7 @@ export function ModalHost({
     ) : null;
   }
   const covered = !!state.pending || !!request;
-  const { title, size, scrollable = true } = presentation(state.active, session.status === 'authenticated');
+  const { title, size, scrollable = true, bare = false } = presentation(state.active, session.status === 'authenticated');
   return (
     <Modal
       visible
@@ -403,6 +414,7 @@ export function ModalHost({
             importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
             style={[styles.body, size === 'F' && !scrollable && styles.bodyFlex]}
           >
+            {!bare && (
             <View style={styles.header}>
               <AppText variant="heading" style={styles.grow}>
                 {title}
@@ -417,7 +429,15 @@ export function ModalHost({
                 <X size={23} color={colors.ink} />
               </Pressable>
             </View>
-            {scrollable ? (
+            )}
+            {bare ? (
+              <ModalContent
+                key={state.revision}
+                route={state.active}
+                onGuest={onWelcome}
+                onContinue={onContinue}
+              />
+            ) : scrollable ? (
               <ScrollView
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={styles.scroll}
