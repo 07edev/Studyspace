@@ -92,9 +92,6 @@ export function NotificationsModal() {
             options={[{ value: '', label: 'Tất cả' }, { value: 'true', label: 'Chưa đọc' }]}
             onChange={setUnreadOnly}
           />
-          {notifications.items.length > 0 && (
-            <AppText variant="caption" muted>Chạm để xem · vuốt sang trái để xóa</AppText>
-          )}
         </View>
       )}
       renderItem={item => (
