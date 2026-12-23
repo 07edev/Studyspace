@@ -6,6 +6,7 @@ import { APP_CONFIG, type AppConfig } from '../../config/configuration';
 export type GoogleProfile = {
   email: string;
   emailVerified: boolean;
+  hostedDomain?: string;
   name?: string;
   picture?: string;
 };
@@ -39,6 +40,7 @@ export class GoogleLibVerifier extends GoogleTokenVerifier {
       return {
         email: payload.email,
         emailVerified: payload.email_verified === true,
+        hostedDomain: payload.hd,
         name: payload.name,
         picture: payload.picture,
       };

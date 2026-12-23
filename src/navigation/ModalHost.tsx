@@ -56,21 +56,23 @@ import type { ModalRoute, ModalSize } from './types';
 
 function presentation(
   route: ModalRoute,
-  signedIn: boolean,
 ): {
   title: string;
   size: ModalSize;
   scrollable?: boolean;
   /** Không vẽ thanh tiêu đề/nút X chung: nội dung tự vẽ toàn bộ, kể cả nút đóng. */
   bare?: boolean;
+  /** false: chạm nền và nút Back không đóng; chỉ nút đóng do nội dung tự vẽ mới đóng được. */
+  dismissible?: boolean;
 } {
   switch (route.name) {
     case 'auth':
-      return { title: authTitles[route.mode], size: 'F' };
+      return { title: authTitles[route.mode], size: route.mode === 'register' ? 'F' : 'L' };
     case 'session-ended':
       return { title: 'Phiên đã kết thúc', size: 'C' };
     case 'noel-gift':
-      return { title: 'Quà từ ông già Noel', size: 'C', bare: true };
+      // Nút X chỉ hiện sau khi thông điệp mở xong, nên không cho đóng bằng nền/Back.
+      return { title: 'Quà từ ông già Noel', size: 'C', bare: true, dismissible: false };
     case 'auth-required':
       return { title: 'Đăng nhập để tiếp tục', size: 'C' };
     case 'feature':
@@ -96,7 +98,7 @@ function presentation(
     case 'document-detail':
       return { title: 'Chi tiết tài liệu', size: 'L' };
     case 'settings':
-      return { title: 'Cài đặt', size: signedIn ? 'F' : 'L' };
+      return { title: 'Cài đặt', size: 'L' };
     case 'profile-edit':
       return {
         title: route.mode === 'complete' ? 'Hoàn thiện hồ sơ' : 'Chỉnh sửa hồ sơ',
@@ -361,7 +363,6 @@ export function ModalHost({
 }) {
   const { state, close, stay, discard } = useModal();
   const { request, answer } = useConfirmHost();
-  const session = useSession();
   // A question asked with useConfirm() while no modal is open (e.g. on a tab): ModalHost is the only
   // owner of native Modals, so it shows a compact one.
   if (!state.active) {
@@ -381,14 +382,21 @@ export function ModalHost({
     ) : null;
   }
   const covered = !!state.pending || !!request;
-  const { title, size, scrollable = true, bare = false } = presentation(state.active, session.status === 'authenticated');
+  const {
+    title,
+    size,
+    scrollable = true,
+    bare = false,
+    dismissible = true,
+  } = presentation(state.active);
+  const dismiss = request ? () => answer(false) : state.busy ? () => {} : state.pending ? stay : dismissible ? close : () => {};
   return (
     <Modal
       visible
       transparent
       animationType="fade"
       statusBarTranslucent
-      onRequestClose={request ? () => answer(false) : state.pending ? stay : close}
+      onRequestClose={dismiss}
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -398,7 +406,7 @@ export function ModalHost({
           <Pressable
             accessible={false}
             style={StyleSheet.absoluteFill}
-            onPress={request ? () => answer(false) : state.pending ? stay : close}
+            onPress={dismiss}
           />
         )}
         <SafeAreaView
@@ -430,8 +438,10 @@ export function ModalHost({
                 accessibilityRole="button"
                 accessibilityLabel="Đóng"
                 testID="modal-close"
+                disabled={state.busy}
+                accessibilityState={{ disabled: state.busy }}
                 onPress={close}
-                style={styles.close}
+                style={[styles.close, state.busy && styles.closeDisabled]}
               >
                 <X size={23} color={colors.ink} />
               </Pressable>
@@ -537,6 +547,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   grow: { flex: 1 },
+  closeDisabled: { opacity: 0.4 },
   close: {
     minWidth: 48,
     minHeight: 48,

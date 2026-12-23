@@ -67,7 +67,9 @@ export function DocumentDetailModal({ documentId }: { documentId: string }) {
       <AppText variant="caption" muted>{doc.viewsCount ?? 0} lượt xem · {doc.downloadsCount ?? 0} lượt tải</AppText>
       {accessible && doc.status !== 'HIDDEN' && (
         <>
-          <Button title="Tải xuống" loading={busy === 'download'} onPress={() => openAccess('download')} />
+          <Button title="Xem trước" variant="secondary" loading={busy === 'preview'} disabled={busy === 'download'} onPress={() => openAccess('preview')} />
+          {previewNote && <AppText muted>{previewNote}</AppText>}
+          <Button title="Tải xuống" loading={busy === 'download'} disabled={busy === 'preview'} onPress={() => openAccess('download')} />
         </>
       )}
     </View>

@@ -5,18 +5,23 @@ import { useSessionManager } from '../../shared/auth/AuthProvider';
 import { colors } from '../../shared/theme/tokens';
 import { AppText, Button, FormError, useToast } from '../../shared/ui';
 import { authApi } from './authApi';
-import { useSubmit } from './formHooks';
+import { useAuthSubmit } from './formHooks';
 import { requestGoogleIdToken } from './googleSignIn';
 
 // U03 - "Tiep tuc voi Google": the same session result as email login.
-export function GoogleSignInButton({ onAuthenticated }: { onAuthenticated: () => void }) {
+export function GoogleSignInButton({
+  onAuthenticated,
+}: {
+  onAuthenticated: () => void;
+}) {
   const session = useSessionManager();
   const api = useMemo(() => authApi(session), [session]);
-  const { close, setDirty } = useModal();
+  const { close, setDirty, state } = useModal();
   const toast = useToast();
-  const submit = useSubmit();
+  const submit = useAuthSubmit();
 
   const onPress = async () => {
+    if (state.busy) return;
     const done = await submit.run(async () => {
       const idToken = await requestGoogleIdToken();
       if (!idToken) {
@@ -48,6 +53,7 @@ export function GoogleSignInButton({ onAuthenticated }: { onAuthenticated: () =>
         title="Tiếp tục với Google"
         onPress={onPress}
         loading={submit.pending}
+        disabled={state.busy}
       />
     </View>
   );
@@ -56,5 +62,9 @@ export function GoogleSignInButton({ onAuthenticated }: { onAuthenticated: () =>
 const styles = StyleSheet.create({
   wrap: { gap: 12 },
   divider: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  line: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
+  line: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.border,
+  },
 });

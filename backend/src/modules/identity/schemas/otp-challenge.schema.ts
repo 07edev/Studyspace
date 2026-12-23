@@ -17,7 +17,7 @@ export class OtpChallenge {
   @Prop({ required: true })
   otpHash: string;
 
-  // Extra to ERD: new email/phone for CONTACT_CHANGE challenges.
+  // New email/phone for CONTACT_CHANGE, or signup password fingerprint for EMAIL_VERIFY.
   @Prop({ type: String })
   target?: string;
 

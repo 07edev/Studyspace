@@ -1,15 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ApiException } from '../../common/api-error';
 import type { AppConfig, BrevoConfig } from '../../config/configuration';
+import { isNoelMail } from './mail-noel.config';
+import {
+  MAIL_BANNER_FILES,
+  escapeHtml,
+  paragraph,
+  renderLayout,
+  renderOtpCode,
+  type MailTheme,
+} from './mail-templates';
 
 export type OtpDestination = { email?: string; phone?: string };
 export type FetchLike = typeof fetch;
-
-const escapeHtml = (text: string) =>
-  text.replace(
-    /[&<>"']/g,
-    ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] as string,
-  );
 
 // Delivery abstraction used by auth and admin invitations.
 // All real emails (development and production) go through Brevo Transactional Email API.
@@ -35,6 +38,11 @@ const SUBJECTS: Record<string, string> = {
   EMAIL_VERIFY: 'Mã xác minh email StudySpace',
   PASSWORD_RESET: 'Mã đặt lại mật khẩu StudySpace',
   CONTACT_CHANGE: 'Mã xác nhận thay đổi thông tin liên hệ StudySpace',
+};
+const HEADINGS: Record<string, string> = {
+  EMAIL_VERIFY: 'Xác minh email của bạn',
+  PASSWORD_RESET: 'Đặt lại mật khẩu',
+  CONTACT_CHANGE: 'Xác nhận thay đổi liên hệ',
 };
 const INTRO: Record<string, string> = {
   EMAIL_VERIFY: 'Dùng mã dưới đây để xác minh email của bạn',
@@ -71,11 +79,14 @@ export class BrevoMailService extends MailService {
   private readonly logger = new Logger('Mail');
   private readonly brevo: BrevoConfig;
   private readonly httpFetch: FetchLike;
+  private readonly noel: () => boolean;
 
-  // `httpFetch` is injectable so tests can inspect requests and simulate responses without network.
+  // `httpFetch` is injectable so tests can inspect requests and simulate responses without network;
+  // `noel` lets tests pick the mail theme instead of depending on today's date.
   constructor(
     private readonly config: AppConfig,
     httpFetch: FetchLike = fetch,
+    noel: () => boolean = () => isNoelMail(),
   ) {
     super();
     if (!config.brevo) {
@@ -83,6 +94,14 @@ export class BrevoMailService extends MailService {
     }
     this.brevo = config.brevo;
     this.httpFetch = httpFetch;
+    this.noel = noel;
+  }
+
+  /** Giao diện mail theo mùa (xem mail-noel.config.ts) và ảnh động đầu mail nếu có URL công khai. */
+  private theme(): { theme: MailTheme; bannerUrl?: string } {
+    const theme: MailTheme = this.noel() ? 'noel' : 'default';
+    const base = this.config.mailPublicBaseUrl;
+    return { theme, bannerUrl: base ? `${base}/api/v1/mail-assets/${MAIL_BANNER_FILES[theme]}` : undefined };
   }
 
   private async sendViaBrevo(payload: {
@@ -162,19 +181,30 @@ export class BrevoMailService extends MailService {
     const minutes = Math.max(1, Math.round(this.config.otpTtlSeconds / 60));
     const intro = INTRO[purpose] ?? 'Mã xác minh của bạn';
     const subject = SUBJECTS[purpose] ?? 'Mã xác minh StudySpace';
+    const { theme, bannerUrl } = this.theme();
+    const noel = theme === 'noel';
     await this.sendViaBrevo({
       to: to.email,
-      subject,
+      subject: noel ? `🎄 ${subject}` : subject,
       textContent:
+        (noel ? 'Giáng sinh an lành từ StudySpace!\n\n' : '') +
         `${intro}:\n\n${code}\n\n` +
         `Mã có hiệu lực trong ${minutes} phút. Không chia sẻ mã này với bất kỳ ai, ` +
         `kể cả nhân viên StudySpace. Nếu bạn không yêu cầu, hãy bỏ qua email này.`,
-      htmlContent:
-        `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#182E28">` +
-        `<h2 style="color:#285C49">StudySpace</h2><p>${escapeHtml(intro)}:</p>` +
-        `<p style="font-size:32px;letter-spacing:8px;font-weight:bold;margin:16px 0">${escapeHtml(code)}</p>` +
-        `<p>Mã có hiệu lực trong ${minutes} phút. Không chia sẻ mã này với bất kỳ ai.</p>` +
-        `<p style="color:#66766E;font-size:13px">Nếu bạn không yêu cầu, hãy bỏ qua email này.</p></div>`,
+      htmlContent: renderLayout({
+        theme,
+        bannerUrl,
+        preheader: `Mã của bạn là ${code}, có hiệu lực trong ${minutes} phút.`,
+        heading: HEADINGS[purpose] ?? 'Mã xác minh',
+        bodyHtml:
+          paragraph(theme, `${escapeHtml(intro)}:`) +
+          renderOtpCode(theme, code) +
+          paragraph(
+            theme,
+            `Mã có hiệu lực trong <strong>${minutes} phút</strong>. Không chia sẻ mã này với bất kỳ ai, kể cả nhân viên StudySpace.`,
+          ) +
+          paragraph(theme, 'Nếu bạn không yêu cầu, hãy bỏ qua email này.', true),
+      }),
       tags: ['studyspace', 'otp', purpose.toLowerCase()],
       contextLabel: `${purpose} email`,
     });
@@ -195,12 +225,26 @@ export class BrevoMailService extends MailService {
       textContent:
         `${invitedBy} đã mời bạn làm quản trị viên StudySpace.\n\n${steps}\n\n` +
         `Email này không chứa mật khẩu. Nếu bạn không mong đợi lời mời, hãy bỏ qua email này.`,
-      htmlContent:
-        `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#182E28">` +
-        `<h2 style="color:#285C49">StudySpace</h2>` +
-        `<p><strong>${escapeHtml(invitedBy)}</strong> đã mời bạn làm quản trị viên StudySpace.</p>` +
-        `<p>${escapeHtml(steps)}</p>` +
-        `<p style="color:#66766E;font-size:13px">Email này không chứa mật khẩu. Nếu bạn không mong đợi lời mời, hãy bỏ qua email này.</p></div>`,
+      htmlContent: (() => {
+        const { theme, bannerUrl } = this.theme();
+        return renderLayout({
+          theme,
+          bannerUrl,
+          preheader: `${invitedBy} đã mời bạn làm quản trị viên StudySpace.`,
+          heading: 'Lời mời làm quản trị viên',
+          bodyHtml:
+            paragraph(
+              theme,
+              `<strong>${escapeHtml(invitedBy)}</strong> đã mời bạn làm quản trị viên StudySpace.`,
+            ) +
+            paragraph(theme, escapeHtml(steps)) +
+            paragraph(
+              theme,
+              'Email này không chứa mật khẩu. Nếu bạn không mong đợi lời mời, hãy bỏ qua email này.',
+              true,
+            ),
+        });
+      })(),
       tags: ['studyspace', 'admin_invite'],
       contextLabel: 'admin invitation email',
     });

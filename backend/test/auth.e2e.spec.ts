@@ -389,11 +389,38 @@ describe('google login', () => {
     const second = await post('/auth/google', { idToken: 'n'.repeat(30), client: 'MOBILE' }).expect(200);
     expect(second.body.data.user.id).toBe(first.body.data.user.id);
 
-    const existing = await signup();
+    const existing = await signup('linked-google@gmail.com');
     GOOGLE['l'.repeat(30)] = { email: existing.address, emailVerified: true };
     const linked = await post('/auth/google', { idToken: 'l'.repeat(30), client: 'MOBILE' }).expect(200);
     expect(linked.body.data.user.id).toBe(existing.userId);
     expect(linked.body.data.user.authProviders).toEqual(expect.arrayContaining(['PASSWORD', 'GOOGLE']));
+    await mobileLogin(existing.address).expect(200);
+  });
+
+  it('does not activate an unverified signup password or phone through Google', async () => {
+    const address = 'pending-google@gmail.com';
+    await post('/auth/register', {
+      displayName: 'Pending signup', email: address, phone: '+84909876543', password: PASS, confirmPassword: PASS,
+    }).expect(201);
+    const pending = await env.users.findOne({ emailNormalized: address });
+    const oldOtp = env.otp(address, 'EMAIL_VERIFY');
+    GOOGLE['p'.repeat(30)] = { email: address, emailVerified: true, name: 'Google Owner' };
+    const result = await post('/auth/google', { idToken: 'p'.repeat(30), client: 'MOBILE' }).expect(200);
+    expect(result.body.data.user).toMatchObject({ id: String(pending?._id), status: 'ACTIVE', emailVerified: true, authProviders: ['GOOGLE'], profile: { displayName: 'Google Owner' } });
+    expect(result.body.data.user.phone).toBeUndefined();
+    const saved = await env.users.findById(pending?._id).select('+passwordHash');
+    expect(saved?.passwordHash).toBeUndefined();
+    await mobileLogin(address, PASS).expect(401);
+    await post('/auth/email/verify', { email: address, otp: oldOtp }).expect(422);
+    await post('/auth/google', { idToken: 'p'.repeat(30), client: 'MOBILE' }).expect(200);
+  });
+
+  it('requires mailbox ownership before linking an external Google email to an existing account', async () => {
+    const existing = await signup();
+    GOOGLE['e'.repeat(30)] = { email: existing.address, emailVerified: true };
+    const result = await post('/auth/google', { idToken: 'e'.repeat(30), client: 'MOBILE' }).expect(403);
+    expect(result.body.error.code).toBe('GOOGLE_LINK_VERIFICATION_REQUIRED');
+    expect((await env.users.findById(existing.userId))?.authProviders).toEqual(['PASSWORD']);
   });
 
   it('rejects invalid tokens, unverified Google emails and suspended accounts', async () => {
@@ -401,7 +428,7 @@ describe('google login', () => {
     expect(bad.body.error.code).toBe('GOOGLE_TOKEN_INVALID');
     GOOGLE['u'.repeat(30)] = { email: 'unverified@example.test', emailVerified: false };
     await post('/auth/google', { idToken: 'u'.repeat(30), client: 'MOBILE' }).expect(401);
-    const { address, userId } = await signup();
+    const { address, userId } = await signup('suspended-google@gmail.com');
     GOOGLE['s'.repeat(30)] = { email: address, emailVerified: true };
     await env.users.updateOne({ _id: userId }, { status: AccountStatus.SUSPENDED });
     const res = await post('/auth/google', { idToken: 's'.repeat(30), client: 'MOBILE' }).expect(403);

@@ -15,6 +15,8 @@ ENV NODE_ENV=production
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+# Logo dùng trong email (GET /api/v1/mail-assets/:file).
+COPY assets ./assets
 RUN mkdir -p /app/.uploads && chown -R node:node /app/.uploads
 USER node
 EXPOSE 3000
