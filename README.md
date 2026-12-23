@@ -40,13 +40,17 @@ cp .env.example .env                 # Windows PowerShell: copy .env.example .en
 npm run seed:taxonomy
 npm run seed:admin                   # in mật khẩu Super Admin nếu để trống SEED_ADMIN_PASSWORD
 
-# 5. Chạy backend
-npm run start:dev
+# 5. Chạy toàn bộ dự án (MongoDB + Backend + Web Admin + App Android) bằng 1 lệnh ở gốc repo
+cd ..
+npm run dev
+
+# Hoặc chỉ chạy Backend + Web Admin + Metro (không build lại Android):
+# npm run dev:services
 ```
 
-Kiểm tra: `http://localhost:3000/api/v1/health` trả `status: ok`. Swagger: `http://localhost:3000/api/docs`.
+Kiểm tra: Backend `http://localhost:3000/api/v1/health` (`status: ok`), Swagger `http://localhost:3000/api/docs`, Web Admin `http://localhost:5173`.
 
-Sau đó chạy [Web Admin](#web-admin) và/hoặc [App](#app-android) trong terminal khác.
+Hoặc nếu muốn chạy từng phần riêng trong các terminal khác nhau, xem các mục [Backend](#backend), [Web Admin](#web-admin) và [App (Android)](#app-android) bên dưới.
 
 ## MongoDB
 
