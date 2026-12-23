@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Compass, Heart, MapPin, MessageSquarePlus, Star } from 'lucide-react-native';
 import { useModal } from '../../navigation/ModalCoordinator';
 import { useAuthGate } from '../../shared/auth/AuthGate';
@@ -57,6 +57,36 @@ const parsePrice = (text: string): number | undefined => {
   const digits = text.replace(/\D/g, '');
   return digits ? Number(digits) : undefined;
 };
+
+async function openGoogleMapsDirections(lat: number, lng: number): Promise<boolean> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return false;
+  }
+  const dest = `${lat},${lng}`;
+  const webUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`;
+  const appUrl =
+    Platform.OS === 'android'
+      ? `google.navigation:q=${dest}`
+      : Platform.OS === 'ios'
+        ? `comgooglemaps://?daddr=${dest}&directionsmode=driving`
+        : undefined;
+
+  if (appUrl) {
+    try {
+      await Linking.openURL(appUrl);
+      return true;
+    } catch {
+      // Fall back to Google Maps web URL (also handled by App Links / Universal Links).
+    }
+  }
+
+  try {
+    await Linking.openURL(webUrl);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const QUIET_OPTIONS: { value: QuietLevel | typeof ANY; label: string }[] = [
   ANY_OPTION,
@@ -327,6 +357,7 @@ export function PlaceSortModal() {
 export function MapPlaceQuickModal({ placeId }: { placeId: string }) {
   const session = useSession();
   const { open, close } = useModal();
+  const toast = useToast();
   const query = useApiQuery<Place>(
     queryKeys.places.detail(placeId),
     `/places/${placeId}`,
@@ -340,19 +371,17 @@ export function MapPlaceQuickModal({ placeId }: { placeId: string }) {
     return <ErrorState message={query.error?.message ?? 'Không tải được địa điểm.'} onRetry={() => query.refetch()} />;
   }
   const place = query.data;
+  const onPressDirections = async () => {
+    const opened = await openGoogleMapsDirections(place.location.lat, place.location.lng);
+    if (!opened) {
+      toast('Không thể mở Google Maps trên thiết bị này.');
+    }
+  };
   return (
     <View style={styles.section}>
       <PlaceCard place={place} onPress={() => open({ name: 'place-detail', placeId: place.id })} />
       <View style={styles.actions}>
-        <Button
-          variant="secondary"
-          title="Chỉ đường"
-          onPress={() =>
-            Linking.openURL(
-              `https://www.openstreetmap.org/directions?to=${place.location.lat},${place.location.lng}`,
-            ).catch(() => undefined)
-          }
-        />
+        <Button variant="secondary" title="Chỉ đường" onPress={onPressDirections} />
         <Button title="Xem chi tiết" onPress={() => open({ name: 'place-detail', placeId: place.id })} />
       </View>
       <Button variant="ghost" title="Đóng" onPress={close} />
@@ -429,6 +458,13 @@ export function PlaceDetailModal({ placeId }: { placeId: string }) {
       reason: 'Đăng nhập để lưu địa điểm yêu thích của bạn.',
       action: runToggleFavorite,
     });
+  };
+
+  const onPressDirections = async () => {
+    const opened = await openGoogleMapsDirections(place.location.lat, place.location.lng);
+    if (!opened) {
+      toast('Không thể mở Google Maps trên thiết bị này.');
+    }
   };
 
   return (
@@ -515,15 +551,7 @@ export function PlaceDetailModal({ placeId }: { placeId: string }) {
           loading={favBusy}
           onPress={onPressFavorite}
         />
-        <Button
-          variant="secondary"
-          title="Chỉ đường"
-          onPress={() =>
-            Linking.openURL(
-              `https://www.openstreetmap.org/directions?to=${place.location.lat},${place.location.lng}`,
-            ).catch(() => undefined)
-          }
-        />
+        <Button variant="secondary" title="Chỉ đường" onPress={onPressDirections} />
       </View>
 
       <Card style={styles.infoCard}>
