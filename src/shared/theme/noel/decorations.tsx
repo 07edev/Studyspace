@@ -11,8 +11,9 @@ import {
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { NOEL_DECORATIONS } from './noelConfig';
 import { noelAccents } from './noelPalette';
-import { useNoel } from './SeasonProvider';
+import { useNoel, useSeason } from './SeasonProvider';
 import { useReduceMotion } from './useReduceMotion';
+import { TET_DECORATIONS } from '../tet/tetConfig';
 
 /**
  * Trang trí điểm nhấn Noel. Mỗi thành phần tự trả về null khi Noel tắt, nên màn hình gốc chỉ cần
@@ -22,12 +23,16 @@ import { useReduceMotion } from './useReduceMotion';
  * `<GreetingArt />` bên dưới bằng LottieView.
  */
 
-/** Logo trong app: bản Noel khi Noel bật và `logoImage` bật, ngoài ra là logo gốc. */
+/** Logo trong app: bản Noel hoặc Tết theo mùa nếu bật `logoImage`, ngoài ra là logo gốc. */
 export function useLogoSource() {
-  const active = useNoel();
-  return active && NOEL_DECORATIONS.logoImage
-    ? require('../../../assets/noel/logo-mark-noel.png')
-    : require('../../../assets/logo-mark.png');
+  const season = useSeason();
+  if (season === 'noel' && NOEL_DECORATIONS.logoImage) {
+    return require('../../../assets/noel/logo-mark-noel.png');
+  }
+  if (season === 'tet' && TET_DECORATIONS.logoImage) {
+    return require('../../../assets/tet/logo-mark-tet.png');
+  }
+  return require('../../../assets/logo-mark.png');
 }
 
 /** Mũ Noel nhỏ đội lệch trên logo; đặt trong khung logo có position relative. */

@@ -30,6 +30,8 @@ export type ModalRoute =
   | { name: 'session-ended'; reason: 'expired' | 'suspended' }
   /** Thông điệp trong hộp quà của ông già Noel (giao diện sự kiện Noel). */
   | { name: 'noel-gift'; message: string }
+  /** Lời chúc đầu năm trong phong bao lì xì (giao diện Chúc mừng năm mới & Tết). */
+  | { name: 'tet-gift'; message: string }
   | { name: 'auth-required'; reason: string }
   | { name: 'feature'; feature: FeatureId }
   | { name: 'post-editor'; postId?: string }

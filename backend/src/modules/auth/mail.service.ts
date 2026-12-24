@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ApiException } from '../../common/api-error';
 import type { AppConfig, BrevoConfig } from '../../config/configuration';
-import { isNoelMail } from './mail-noel.config';
+import { getMailTheme } from './mail-noel.config';
 import {
   MAIL_BANNER_FILES,
   escapeHtml,
@@ -79,14 +79,14 @@ export class BrevoMailService extends MailService {
   private readonly logger = new Logger('Mail');
   private readonly brevo: BrevoConfig;
   private readonly httpFetch: FetchLike;
-  private readonly noel: () => boolean;
+  private readonly resolveTheme: () => MailTheme;
 
   // `httpFetch` is injectable so tests can inspect requests and simulate responses without network;
-  // `noel` lets tests pick the mail theme instead of depending on today's date.
+  // `themeSelector` lets tests pick the mail theme instead of depending on today's date.
   constructor(
     private readonly config: AppConfig,
     httpFetch: FetchLike = fetch,
-    noel: () => boolean = () => isNoelMail(),
+    themeSelector: () => MailTheme | boolean = () => getMailTheme(),
   ) {
     super();
     if (!config.brevo) {
@@ -94,12 +94,16 @@ export class BrevoMailService extends MailService {
     }
     this.brevo = config.brevo;
     this.httpFetch = httpFetch;
-    this.noel = noel;
+    this.resolveTheme = () => {
+      const value = themeSelector();
+      if (typeof value === 'boolean') return value ? 'noel' : 'default';
+      return value;
+    };
   }
 
   /** Giao diện mail theo mùa (xem mail-noel.config.ts) và ảnh động đầu mail nếu có URL công khai. */
   private theme(): { theme: MailTheme; bannerUrl?: string } {
-    const theme: MailTheme = this.noel() ? 'noel' : 'default';
+    const theme: MailTheme = this.resolveTheme();
     const base = this.config.mailPublicBaseUrl;
     return { theme, bannerUrl: base ? `${base}/api/v1/mail-assets/${MAIL_BANNER_FILES[theme]}` : undefined };
   }
@@ -182,12 +186,18 @@ export class BrevoMailService extends MailService {
     const intro = INTRO[purpose] ?? 'Mã xác minh của bạn';
     const subject = SUBJECTS[purpose] ?? 'Mã xác minh StudySpace';
     const { theme, bannerUrl } = this.theme();
-    const noel = theme === 'noel';
+    const subjectPrefix = theme === 'noel' ? '🎄 ' : theme === 'tet' ? '🧧 ' : '';
+    const textGreeting =
+      theme === 'noel'
+        ? 'Giáng sinh an lành từ StudySpace!\n\n'
+        : theme === 'tet'
+          ? 'Chúc mừng năm mới từ StudySpace!\n\n'
+          : '';
     await this.sendViaBrevo({
       to: to.email,
-      subject: noel ? `🎄 ${subject}` : subject,
+      subject: `${subjectPrefix}${subject}`,
       textContent:
-        (noel ? 'Giáng sinh an lành từ StudySpace!\n\n' : '') +
+        textGreeting +
         `${intro}:\n\n${code}\n\n` +
         `Mã có hiệu lực trong ${minutes} phút. Không chia sẻ mã này với bất kỳ ai, ` +
         `kể cả nhân viên StudySpace. Nếu bạn không yêu cầu, hãy bỏ qua email này.`,

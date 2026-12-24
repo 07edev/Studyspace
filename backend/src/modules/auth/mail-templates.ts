@@ -6,11 +6,12 @@
  * Không dùng CSS animation: Gmail bỏ qua, còn GIF chạy trên hầu hết hộp thư (Outlook desktop hiện khung đầu).
  */
 
-export type MailTheme = 'default' | 'noel';
+export type MailTheme = 'default' | 'noel' | 'tet';
 
 export const MAIL_BANNER_FILES: Record<MailTheme, string> = {
   default: 'banner.gif',
   noel: 'banner-noel.gif',
+  tet: 'banner-tet.gif',
 };
 
 export const escapeHtml = (text: string) =>
@@ -63,6 +64,20 @@ const PALETTES: Record<MailTheme, Palette> = {
     codeText: '#8E1B22',
     footerBg: '#FBEFE6',
   },
+  tet: {
+    page: '#FBF1E4',
+    card: '#FFF9F0',
+    headerBg: '#C41E24',
+    headerText: '#FFFFFF',
+    headerSub: '#FFE799',
+    accent: '#C41E24',
+    ink: '#2A1812',
+    muted: '#73594F',
+    codeBg: '#FFFFFF',
+    codeBorder: '#F5B82E',
+    codeText: '#9B181E',
+    footerBg: '#FDF0DF',
+  },
 };
 
 const FONT = `'Segoe UI',Roboto,Helvetica,Arial,sans-serif`;
@@ -80,25 +95,42 @@ export type LayoutInput = {
 
 /** Huy hiệu chữ khi chưa có URL công khai cho ảnh đầu mail. */
 function badge(theme: MailTheme, p: Palette) {
-  const hat = theme === 'noel' ? `<div style="font-size:20px;line-height:20px;margin-bottom:-6px">🎅</div>` : '';
-  return `${hat}<div style="width:64px;height:64px;line-height:64px;border-radius:16px;background:#FFFFFF;color:${p.accent};font:800 30px ${FONT};text-align:center">S</div>`;
+  const emblem =
+    theme === 'noel'
+      ? `<div style="font-size:20px;line-height:20px;margin-bottom:-6px">🎅</div>`
+      : theme === 'tet'
+        ? `<div style="font-size:20px;line-height:20px;margin-bottom:-6px">🏮</div>`
+        : '';
+  return `${emblem}<div style="width:64px;height:64px;line-height:64px;border-radius:16px;background:#FFFFFF;color:${p.accent};font:800 30px ${FONT};text-align:center">S</div>`;
 }
 
 export function renderLayout({ theme, preheader, heading, bodyHtml, bannerUrl }: LayoutInput): string {
   const p = PALETTES[theme];
-  const noel = theme === 'noel';
-  const snow = noel && !bannerUrl
-    ? `<div style="color:#FFFFFF;opacity:.7;font-size:14px;letter-spacing:14px;line-height:14px;margin-bottom:14px">❄ ✦ ❄ ✦ ❄</div>`
-    : '';
-  const kicker = noel
-    ? `<div style="color:${p.headerSub};font:700 12px ${FONT};letter-spacing:2px;text-transform:uppercase;margin-top:14px">Giáng sinh an lành</div>`
-    : '';
-  const garland = noel
-    ? `<tr><td style="height:6px;line-height:6px;font-size:0;background:repeating-linear-gradient(90deg,#E9B949 0 18px,#2E8B57 18px 36px,#B3262D 36px 54px);background-color:#E9B949">&nbsp;</td></tr>`
-    : '';
-  const footerNote = noel
-    ? 'Chúc bạn một mùa Giáng sinh ấm áp và học đâu nhớ đó! 🎄'
-    : 'Tìm góc học phù hợp với bạn.';
+  const festive = theme !== 'default';
+  const topOrnament =
+    !bannerUrl && theme === 'noel'
+      ? `<div style="color:#FFFFFF;opacity:.7;font-size:14px;letter-spacing:14px;line-height:14px;margin-bottom:14px">❄ ✦ ❄ ✦ ❄</div>`
+      : !bannerUrl && theme === 'tet'
+        ? `<div style="color:#FFE799;opacity:.85;font-size:14px;letter-spacing:14px;line-height:14px;margin-bottom:14px">✦ ✿ ✦ ✿ ✦</div>`
+        : '';
+  const kicker =
+    theme === 'noel'
+      ? `<div style="color:${p.headerSub};font:700 12px ${FONT};letter-spacing:2px;text-transform:uppercase;margin-top:14px">Giáng sinh an lành</div>`
+      : theme === 'tet'
+        ? `<div style="color:${p.headerSub};font:700 12px ${FONT};letter-spacing:2px;text-transform:uppercase;margin-top:14px">Chúc mừng năm mới</div>`
+        : '';
+  const garland =
+    theme === 'noel'
+      ? `<tr><td style="height:6px;line-height:6px;font-size:0;background:repeating-linear-gradient(90deg,#E9B949 0 18px,#2E8B57 18px 36px,#B3262D 36px 54px);background-color:#E9B949">&nbsp;</td></tr>`
+      : theme === 'tet'
+        ? `<tr><td style="height:6px;line-height:6px;font-size:0;background:repeating-linear-gradient(90deg,#F5B82E 0 22px,#C41E24 22px 44px,#F48FB1 44px 66px);background-color:#F5B82E">&nbsp;</td></tr>`
+        : '';
+  const footerNote =
+    theme === 'noel'
+      ? 'Chúc bạn một mùa Giáng sinh ấm áp và học đâu nhớ đó! 🎄'
+      : theme === 'tet'
+        ? 'Chúc bạn một năm mới bình an, nhiều sức khỏe và học đâu nhớ đó! 🧧'
+        : 'Tìm góc học phù hợp với bạn.';
   return (
     `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1">` +
@@ -114,13 +146,13 @@ export function renderLayout({ theme, preheader, heading, bodyHtml, bannerUrl }:
         `</td></tr>` +
         `<tr><td align="center" style="background:${p.headerBg};padding:0 24px 24px">` +
         kicker.replace('margin-top:14px', 'margin-top:0') +
-        `<div style="color:${p.headerText};font:800 22px/30px ${FONT};margin-top:${noel ? 4 : 0}px">StudySpace</div>` +
+        `<div style="color:${p.headerText};font:800 22px/30px ${FONT};margin-top:${festive ? 4 : 0}px">StudySpace</div>` +
         `</td></tr>`
       : `<tr><td align="center" style="background:${p.headerBg};padding:28px 24px 26px">` +
-        snow +
+        topOrnament +
         badge(theme, p) +
         kicker +
-        `<div style="color:${p.headerText};font:800 22px/30px ${FONT};margin-top:${noel ? 4 : 14}px">StudySpace</div>` +
+        `<div style="color:${p.headerText};font:800 22px/30px ${FONT};margin-top:${festive ? 4 : 14}px">StudySpace</div>` +
         `</td></tr>`) +
     garland +
     `<tr><td style="padding:32px 32px 8px;font:16px/25px ${FONT};color:${p.ink}">` +
@@ -135,11 +167,16 @@ export function renderLayout({ theme, preheader, heading, bodyHtml, bannerUrl }:
 
 export function renderOtpCode(theme: MailTheme, code: string): string {
   const p = PALETTES[theme];
-  const gift = theme === 'noel' ? `<div style="font-size:26px;line-height:30px;margin-bottom:6px">🎁</div>` : '';
+  const icon =
+    theme === 'noel'
+      ? `<div style="font-size:26px;line-height:30px;margin-bottom:6px">🎁</div>`
+      : theme === 'tet'
+        ? `<div style="font-size:26px;line-height:30px;margin-bottom:6px">🧧</div>`
+        : '';
   return (
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0">` +
     `<tr><td align="center" style="background:${p.codeBg};border:2px dashed ${p.codeBorder};border-radius:16px;padding:20px 12px">` +
-    gift +
+    icon +
     `<div style="font:800 34px/40px 'Courier New',Consolas,monospace;letter-spacing:10px;color:${p.codeText};padding-left:10px">${escapeHtml(code)}</div>` +
     `</td></tr></table>`
   );

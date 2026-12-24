@@ -1,6 +1,7 @@
 import React from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import { LogoSantaHat, useLogoSource } from '../theme/noel';
+import { LogoTetEmblem } from '../theme/tet';
 import { colors } from '../theme/tokens';
 import { AppText } from './AppText';
 
@@ -15,6 +16,7 @@ export function Brand() {
           accessible={false}
         />
         <LogoSantaHat />
+        <LogoTetEmblem />
       </View>
       <AppText variant="heading">
         StudySpace

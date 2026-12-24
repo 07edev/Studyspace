@@ -1,6 +1,8 @@
 import { NOEL_PALETTE } from './noel/noelConfig';
 import { noelPalettes } from './noel/noelPalette';
-import { isNoelActive } from './noel/season';
+import { getActiveSeason, type Season } from './noel/season';
+import { TET_PALETTE } from './tet/tetConfig';
+import { tetPalettes } from './tet/tetPalette';
 
 /** Bảng màu gốc của App. Không sửa khi làm giao diện sự kiện; bảng sự kiện nằm trong `theme/<sự kiện>/`. */
 export const defaultColors = {
@@ -20,13 +22,21 @@ export const defaultColors = {
 export type Palette = { readonly [K in keyof typeof defaultColors]: string };
 
 /**
- * Bảng màu Noel có được dùng trong lần mở app này không. Các màn hình đọc `colors` khi nạp module,
- * nên bảng màu chỉ đổi ở lần mở app sau; hiệu ứng và trang trí thì theo `useNoel()` (kiểm tra lại
+ * Mùa sự kiện áp dụng cho bảng màu trong lần mở app này. Các màn hình đọc `colors` khi nạp module,
+ * nên bảng màu chỉ đổi ở lần mở app sau; hiệu ứng và trang trí thì theo `useSeason()` (kiểm tra lại
  * mỗi khi quay lại app).
  */
-export const noelPaletteActive = isNoelActive();
+export const activeSeason: Season = getActiveSeason();
+export const noelPaletteActive = activeSeason === 'noel';
+export const tetPaletteActive = activeSeason === 'tet';
 
-export const colors: Palette = noelPaletteActive ? noelPalettes[NOEL_PALETTE] : defaultColors;
+export const colors: Palette =
+  activeSeason === 'noel'
+    ? noelPalettes[NOEL_PALETTE]
+    : activeSeason === 'tet'
+      ? tetPalettes[TET_PALETTE]
+      : defaultColors;
+
 export const spacing = {
   xs: 4,
   sm: 8,
