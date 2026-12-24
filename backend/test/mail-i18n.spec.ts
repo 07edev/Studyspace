@@ -4,7 +4,7 @@ import request from 'supertest';
 import { ApiException } from '../src/common/api-error';
 import { loadConfig, type AppConfig } from '../src/config/configuration';
 import { BrevoMailService, type FetchLike } from '../src/modules/auth/mail.service';
-import { isNoelMail } from '../src/modules/auth/mail-noel.config';
+import { getMailTheme, isNoelMail, isTetMail } from '../src/modules/auth/mail-noel.config';
 import { startEnv, type TestEnv } from './helpers';
 
 const baseEnv = {
@@ -150,17 +150,40 @@ describe('BrevoMailService', () => {
     expect(JSON.parse(String(normal.mock.calls[0][1]?.body)).htmlContent).toContain(
       'src="https://api.studyspace.vn/api/v1/mail-assets/banner.gif"',
     );
+
+    const tet = vi.fn<FetchLike>(async () => new Response('{}', { status: 201 }));
+    await new BrevoMailService(withLogo, tet, () => 'tet').sendOtp(
+      { email: 'user@example.test' },
+      'EMAIL_VERIFY',
+      '246810',
+    );
+    const tetPayload = JSON.parse(String(tet.mock.calls[0][1]?.body));
+    expect(tetPayload.subject).toBe('🧧 Mã xác minh email StudySpace');
+    expect(tetPayload.htmlContent).toContain('Chúc mừng năm mới');
+    expect(tetPayload.htmlContent).toContain(
+      'src="https://api.studyspace.vn/api/v1/mail-assets/banner-tet.gif"',
+    );
   });
 
-  it('turns the Noel mail on by mode or by the Vietnam-time window', () => {
+  it('turns Noel (20/12–25/12) and Tet (26/12 solar to 15/01 lunar) mail on by Vietnam time', () => {
     expect(isNoelMail(new Date('2026-07-01T00:00:00Z'), 'force-on')).toBe(true);
     expect(isNoelMail(new Date('2026-12-24T00:00:00Z'), 'force-off')).toBe(false);
-    expect(isNoelMail(new Date('2026-12-24T00:00:00Z'), 'auto')).toBe(true);
-    expect(isNoelMail(new Date('2026-07-01T00:00:00Z'), 'auto')).toBe(false);
-    // 14/12 17:30 UTC = 15/12 00:30 giờ VN: đã vào Noel.
-    expect(isNoelMail(new Date('2026-12-14T17:30:00Z'), 'auto')).toBe(true);
-    // 26/12 17:30 UTC = 27/12 00:30 giờ VN: đã hết.
-    expect(isNoelMail(new Date('2026-12-26T17:30:00Z'), 'auto')).toBe(false);
+    expect(getMailTheme(new Date('2026-07-01T00:00:00Z'), 'force-tet')).toBe('tet');
+    expect(getMailTheme(new Date('2026-12-26T00:00:00Z'), 'force-off')).toBe('default');
+
+    // 19/12 16:59 UTC = 19/12 23:59 giờ VN: chưa vào Noel.
+    expect(getMailTheme(new Date('2026-12-19T16:59:00Z'), 'auto')).toBe('default');
+    // 19/12 17:00 UTC = 20/12 00:00 giờ VN: đã vào Noel.
+    expect(getMailTheme(new Date('2026-12-19T17:00:00Z'), 'auto')).toBe('noel');
+    // 25/12 16:59 UTC = 25/12 23:59 giờ VN: vẫn là Noel.
+    expect(getMailTheme(new Date('2026-12-25T16:59:00Z'), 'auto')).toBe('noel');
+    // 25/12 17:00 UTC = 26/12 00:00 giờ VN: chuyển sang Chúc mừng năm mới & Tết.
+    expect(getMailTheme(new Date('2026-12-25T17:00:00Z'), 'auto')).toBe('tet');
+    // 20/02/2027 16:59 UTC = 20/02/2027 23:59 giờ VN (Rằm tháng Giêng 15/01 âm): vẫn là Tết.
+    expect(getMailTheme(new Date('2027-02-20T16:59:00Z'), 'auto')).toBe('tet');
+    // 20/02/2027 17:00 UTC = 21/02/2027 00:00 giờ VN (16/01 âm): hết Tết, về mặc định.
+    expect(getMailTheme(new Date('2027-02-20T17:00:00Z'), 'auto')).toBe('default');
+    expect(isTetMail(new Date('2027-02-20T17:00:00Z'))).toBe(false);
   });
 
   it('sends an admin invitation without password or OTP via Brevo API', async () => {

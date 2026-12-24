@@ -1,18 +1,24 @@
 /**
- * FILE CẤU HÌNH DUY NHẤT của giao diện sự kiện Noel (chỉ App).
+ * FILE CẤU HÌNH TRUNG TÂM của giao diện sự kiện (chỉ App).
  *
- * Bật/tắt chỉ bằng code, không có nút ngoài giao diện. Muốn test, đổi đúng 1 dòng `NOEL_MODE` bên dưới:
- *   'auto'      → tự động theo khoảng ngày giờ NOEL_WINDOW (giá trị khi chạy thật)
- *   'force-on'  → ép bật giao diện Noel
- *   'force-off' → ép tắt, luôn dùng giao diện gốc
+ * Bật/tắt chỉ bằng code, không có nút ngoài giao diện. Muốn test, đổi đúng 1 dòng `SEASON_MODE` bên dưới:
+ *   'auto'       → tự động theo lịch (Noel: 20/12–25/12; Chúc mừng năm mới & Tết: 26/12 dương → hết 15/01 âm)
+ *   'force-noel' → ép bật giao diện Noel
+ *   'force-tet'  → ép bật giao diện Chúc mừng năm mới & Tết
+ *   'force-off'  → ép tắt, luôn dùng giao diện gốc
  *
  * Khi tắt hoặc ngoài khoảng thời gian, App dùng nguyên vẹn bảng màu gốc trong `theme/tokens.ts`
- * và không vẽ bất kỳ hiệu ứng/trang trí Noel nào. Không có dữ liệu hay chức năng nào phụ thuộc vào đây.
+ * và không vẽ bất kỳ hiệu ứng/trang trí sự kiện nào. Không có dữ liệu hay chức năng nào phụ thuộc vào đây.
  */
+
+export type SeasonMode = 'auto' | 'force-noel' | 'force-tet' | 'force-off';
+
+/** Chế độ sự kiện hiện tại. Chạy thật để 'auto'. */
+export const SEASON_MODE: SeasonMode = 'auto';
 
 export type NoelMode = 'auto' | 'force-on' | 'force-off';
 
-/** Chế độ hiện tại. Chạy thật để 'auto'. */
+/** Giữ tương thích ngược cho các bài test Noel; chạy thật để 'auto'. */
 export const NOEL_MODE: NoelMode = 'auto';
 
 export type NoelMoment = {
@@ -29,11 +35,11 @@ export type NoelMoment = {
 /**
  * Khoảng thời gian Noel theo giờ của thiết bị, không gắn năm nên năm nào cũng tự áp dụng lại.
  * Tính cả phút kết thúc (23:59 nghĩa là đến hết 23:59:59).
- * Khoảng vắt qua năm mới cũng được, ví dụ từ 20/12 đến 02/01.
+ * Từ 00:00 ngày 26/12 dương lịch sẽ chuyển sang giao diện Chúc mừng năm mới & Tết.
  */
 export const NOEL_WINDOW: { start: NoelMoment; end: NoelMoment } = {
-  start: { day: 15, month: 12, hour: 0, minute: 0 },
-  end: { day: 26, month: 12, hour: 23, minute: 59 },
+  start: { day: 20, month: 12, hour: 0, minute: 0 },
+  end: { day: 25, month: 12, hour: 23, minute: 59 },
 };
 
 /**

@@ -14,6 +14,7 @@ import { QueryProvider } from '../shared/query';
 import { openRealtimeSocket, RealtimeSync } from '../shared/realtime/RealtimeSync';
 import type { RealtimeSocket } from '../shared/realtime/realtimeClient';
 import { SantaFlyby, SeasonProvider, Snowfall } from '../shared/theme/noel';
+import { BlossomFall, TetFlyby } from '../shared/theme/tet';
 import { colors } from '../shared/theme/tokens';
 import { ConfirmProvider, LoadingState, Screen, ToastProvider } from '../shared/ui';
 
@@ -52,8 +53,9 @@ export default function StudySpaceApp({
                   <ModalCoordinator>
                     <AuthGateProvider>
                       <Shell />
-                      {/* Trong ModalCoordinator để mở thông điệp quà bằng modal và chờ modal khác đóng. */}
+                      {/* Trong ModalCoordinator để mở thông điệp sự kiện bằng modal và chờ modal khác đóng. */}
                       <SantaFlyby />
+                      <TetFlyby />
                     </AuthGateProvider>
                   </ModalCoordinator>
                 </ConfirmProvider>
@@ -61,8 +63,9 @@ export default function StudySpaceApp({
             </QueryProvider>
           </AuthProvider>
         </ToastProvider>
-        {/* Lớp tuyết trên cùng, không nhận chạm; không vẽ gì khi Noel tắt. */}
+        {/* Lớp hiệu ứng rơi trên cùng, không nhận chạm; tự ẩn ngoài mùa sự kiện. */}
         <Snowfall />
+        <BlossomFall />
       </SeasonProvider>
     </SafeAreaProvider>
   );

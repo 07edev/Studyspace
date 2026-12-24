@@ -49,6 +49,7 @@ import { useSession } from '../shared/auth/AuthProvider';
 import { features } from '../features/pending/features';
 import { PendingFeature } from '../features/pending/PendingFeatureScreen';
 import { NoelGiftMessage } from '../shared/theme/noel/GiftMessage';
+import { TetGiftMessage } from '../shared/theme/tet/TetGiftMessage';
 import { colors } from '../shared/theme/tokens';
 import { AppText, Button, ConfirmDialog, EmptyState, useConfirmHost } from '../shared/ui';
 import { useModal } from './ModalCoordinator';
@@ -73,6 +74,8 @@ function presentation(
     case 'noel-gift':
       // Nút X chỉ hiện sau khi thông điệp mở xong, nên không cho đóng bằng nền/Back.
       return { title: 'Quà từ ông già Noel', size: 'C', bare: true, dismissible: false };
+    case 'tet-gift':
+      return { title: 'Lì xì đầu năm', size: 'C', bare: true, dismissible: false };
     case 'auth-required':
       return { title: 'Đăng nhập để tiếp tục', size: 'C' };
     case 'feature':
@@ -167,6 +170,8 @@ function ModalContent({
       return <AuthModal route={route} onAuthenticated={onContinue} />;
     case 'noel-gift':
       return <NoelGiftMessage message={route.message} onClose={close} />;
+    case 'tet-gift':
+      return <TetGiftMessage message={route.message} onClose={close} />;
     case 'session-ended':
       return (
         <View style={styles.content}>

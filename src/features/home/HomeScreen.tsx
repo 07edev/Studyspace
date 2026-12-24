@@ -24,6 +24,7 @@ import { colors, radii } from '../../shared/theme/tokens';
 import { AppText, Button, Card, ErrorState, LoadingState, Screen } from '../../shared/ui';
 import { Brand } from '../../shared/ui/Brand';
 import { NoelGreeting } from '../../shared/theme/noel';
+import { TetGreeting } from '../../shared/theme/tet';
 import { PlaceCard } from '../places/components/PlaceCard';
 import { useExplore } from '../places/ExploreContext';
 import { CATEGORY_COVER_ASSET, CATEGORY_ICON } from '../places/placeVisuals';
@@ -172,8 +173,9 @@ export function HomeScreen() {
         </Pressable>
       </View>
 
-      {/* Lời chúc sự kiện; tự ẩn khi Noel tắt */}
+      {/* Lời chúc sự kiện; tự ẩn ngoài mùa */}
       <NoelGreeting />
+      <TetGreeting />
 
       {/* Sleek hero banner with editorial photo */}
       <Pressable
